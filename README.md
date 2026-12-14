@@ -9,3 +9,9 @@
 
 Open `index.html` at the repo root for a page that links to all of them. Each game lives in its own
 folder with its own README, and runs as a plain static site.
+
+## Other projects
+
+| Project | What it is |
+| --- | --- |
+| [Tag Tether](tag-tether/) | An Android app (Kotlin) that sounds a siren and locks the phone if it's separated from your Tile tag, with a PIN to disarm and a calibration screen. Unlike the games above, it's an Android project, not a static site. |

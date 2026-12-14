@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.TagTether" parent="Theme.Material3.DayNight.NoActionBar" />
+
+    <style name="Theme.TagTether.Alarm">
+        <item name="android:windowBackground">@color/alarm_bg</item>
+    </style>
+
+    <style name="AlarmKey" parent="Widget.Material3.Button">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">72dp</item>
+        <item name="android:layout_columnWeight">1</item>
+        <item name="android:textSize">26sp</item>
+        <item name="android:textColor">@color/white</item>
+        <item name="backgroundTint">@color/alarm_key</item>
+    </style>
+</resources>
