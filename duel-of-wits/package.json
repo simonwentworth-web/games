@@ -1,0 +1,14 @@
+{
+  "name": "duel-of-wits",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A two-team buzzer quiz for one phone, hosted by an AI quizmaster who reads the questions aloud and judges spoken answers.",
+  "license": "MIT",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

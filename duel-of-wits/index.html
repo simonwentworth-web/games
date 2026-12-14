@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>Duel of Wits · The two-team buzzer quiz for one phone</title>
+  <meta name="description" content="Put the phone between two teams. An AI quizmaster reads the questions aloud, you buzz in and answer out loud, and the host judges every answer.">
+  <meta name="theme-color" content="#11132e">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Duel of Wits">
+  <meta property="og:description" content="One phone, two teams, one AI quizmaster. Buzz in and answer out loud.">
+  <meta property="og:image" content="assets/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&display=swap">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <!-- ============ SETUP ============ -->
+  <section id="setup" class="screen" aria-labelledby="setup-title">
+    <header class="setup-header">
+      <img class="logo" src="assets/logo.svg" alt="" width="64" height="64">
+      <div class="title-block">
+        <h1 id="setup-title">Duel of Wits</h1>
+        <p class="tagline">One phone. Two teams. One quizmaster.</p>
+      </div>
+      <button type="button" id="premium-btn" class="premium-pill">⭐ Premium</button>
+    </header>
+
+    <form id="setup-form" class="setup-form" autocomplete="off">
+      <fieldset class="card">
+        <legend>Teams</legend>
+        <div class="teams">
+          <label class="team-input t0"><span class="sr-only">Team 1 name</span>
+            <input id="team0" maxlength="18" placeholder="Red Team" enterkeyhint="next">
+          </label>
+          <span class="vs" aria-hidden="true">vs</span>
+          <label class="team-input t1"><span class="sr-only">Team 2 name</span>
+            <input id="team1" maxlength="18" placeholder="Blue Team" enterkeyhint="done">
+          </label>
+        </div>
+        <p class="hint">Lay the phone flat between you. The first team sits at the bottom, the second at the top.</p>
+      </fieldset>
+
+      <fieldset class="card">
+        <legend>Who's playing?</legend>
+        <div id="audience" class="segmented" role="radiogroup" aria-label="Who's playing"></div>
+        <p id="audience-blurb" class="hint"></p>
+      </fieldset>
+
+      <fieldset class="card">
+        <legend>Quizmaster</legend>
+        <div id="hosts" class="hosts" role="radiogroup" aria-label="Quizmaster"></div>
+        <button type="button" id="preview-voice" class="link-btn">🔊 Hear a sample</button>
+      </fieldset>
+
+      <fieldset class="card">
+        <legend>Topics</legend>
+        <div id="topics" class="chips" role="group" aria-label="Topics"></div>
+        <div class="custom-topic">
+          <label for="custom-input" class="sr-only">Add your own topic</label>
+          <input id="custom-input" maxlength="40" placeholder="Add your own topic, e.g. dinosaurs" enterkeyhint="done">
+          <button type="button" id="custom-add" class="small-btn">Add</button>
+        </div>
+        <div id="custom-list" class="chips"></div>
+      </fieldset>
+
+      <fieldset class="card">
+        <legend>Difficulty</legend>
+        <div id="difficulty" class="segmented wrap" role="radiogroup" aria-label="Difficulty"></div>
+      </fieldset>
+
+      <fieldset class="card">
+        <legend>Questions</legend>
+        <div id="count" class="segmented wrap" role="radiogroup" aria-label="Number of questions"></div>
+      </fieldset>
+
+      <fieldset class="card">
+        <legend>Rules</legend>
+        <div class="row">
+          <span class="row-label">Time to answer</span>
+          <div id="answer-time" class="segmented compact" role="radiogroup" aria-label="Time to answer"></div>
+        </div>
+        <label class="toggle"><input type="checkbox" id="opt-penalty"><span>Wrong answers lose a point</span></label>
+        <label class="toggle"><input type="checkbox" id="opt-steals"><span>The other team can steal after a miss</span></label>
+        <label class="toggle"><input type="checkbox" id="opt-text"><span>Show the question on screen</span></label>
+        <div class="row">
+          <span class="row-label">Head start <span class="lock" data-premium>🔒</span></span>
+          <div id="handicap" class="segmented compact" role="radiogroup" aria-label="Which team waits"></div>
+        </div>
+        <div class="row" id="handicap-sec-row">
+          <span class="row-label">Waits for</span>
+          <div id="handicap-sec" class="segmented compact" role="radiogroup" aria-label="How long they wait"></div>
+        </div>
+        <p class="hint" id="handicap-hint">Lock one team's buzzer for a moment at the start of each question, so kids can take on grown-ups.</p>
+      </fieldset>
+
+      <fieldset class="card">
+        <legend>Voice &amp; hearing</legend>
+        <div class="row">
+          <span class="row-label">Quizmaster voice</span>
+          <div id="voice" class="segmented compact" role="radiogroup" aria-label="Quizmaster voice"></div>
+        </div>
+        <div class="row">
+          <span class="row-label">Hearing answers</span>
+          <div id="hearing" class="segmented compact" role="radiogroup" aria-label="Hearing answers"></div>
+        </div>
+        <p class="hint" id="capability-hint"></p>
+      </fieldset>
+
+      <p id="ai-status" class="status-line"></p>
+      <button type="submit" class="play-btn">Let's play!</button>
+    </form>
+  </section>
+
+  <!-- ============ LOADING ============ -->
+  <section id="loading" class="screen" hidden aria-live="polite">
+    <div class="loading-box">
+      <div class="host-bubble big" id="loading-host">🎩</div>
+      <p class="loading-title" id="loading-title">Writing your questions…</p>
+      <div class="dots" aria-hidden="true"><span></span><span></span><span></span></div>
+      <p class="hint" id="loading-tip"></p>
+      <button type="button" class="ghost-btn" id="loading-cancel">Cancel</button>
+    </div>
+  </section>
+
+  <!-- ============ GAME ============ -->
+  <section id="game" class="screen game" hidden aria-label="Game board">
+    <div class="half t1 flipped" data-team="1" role="button" aria-label="Team 2 buzzer">
+      <div class="half-inner">
+        <div class="half-top"><span class="team-name"></span><span class="team-score">0</span></div>
+        <p class="q-text"></p>
+        <div class="buzz-zone">
+          <div class="buzz-ring"><span class="buzz-label"></span></div>
+        </div>
+        <p class="status"></p>
+        <p class="heard"></p>
+        <form class="type-answer" hidden><input aria-label="Type your answer" placeholder="Type your answer" maxlength="80"><button>Answer</button></form>
+      </div>
+    </div>
+
+    <div class="center">
+      <div class="timebar" aria-hidden="true"><span></span></div>
+      <div class="center-row">
+        <span class="progress" id="progress">Ready</span>
+        <button type="button" id="main-btn" class="main-btn" aria-label="Start">
+          <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+          <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>
+        </button>
+        <span class="host-mini" id="host-mini" aria-hidden="true">🎩</span>
+      </div>
+      <p class="host-line" id="host-line" aria-live="polite"></p>
+    </div>
+
+    <div class="half t0" data-team="0" role="button" aria-label="Team 1 buzzer">
+      <div class="half-inner">
+        <div class="half-top"><span class="team-name"></span><span class="team-score">0</span></div>
+        <p class="q-text"></p>
+        <div class="buzz-zone">
+          <div class="buzz-ring"><span class="buzz-label"></span></div>
+        </div>
+        <p class="status"></p>
+        <p class="heard"></p>
+        <form class="type-answer" hidden><input aria-label="Type your answer" placeholder="Type your answer" maxlength="80"><button>Answer</button></form>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ RESULTS ============ -->
+  <section id="results" class="screen" hidden aria-labelledby="results-title">
+    <div class="results-wrap">
+      <div class="trophy" aria-hidden="true">🏆</div>
+      <h2 id="results-title">Winner!</h2>
+      <div class="final-scores" id="final-scores"></div>
+      <p class="hint">Think the quizmaster got one wrong? Tap a ruling to change it.</p>
+      <ol class="recap" id="recap"></ol>
+      <div class="results-actions">
+        <button type="button" class="play-btn" id="rematch">Rematch</button>
+        <button type="button" class="ghost-btn" id="to-setup">Change settings</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ DIALOGS ============ -->
+  <dialog id="dlg-pause" class="sheet" aria-labelledby="pause-title">
+    <h2 id="pause-title">Paused</h2>
+    <div id="challenge" class="challenge" hidden>
+      <p class="challenge-text"></p>
+      <div class="challenge-btns">
+        <button type="button" data-verdict="correct">✓ Right</button>
+        <button type="button" data-verdict="partial">½ Half</button>
+        <button type="button" data-verdict="incorrect">✗ Wrong</button>
+      </div>
+    </div>
+    <div class="sheet-actions">
+      <button type="button" class="play-btn" id="resume">Resume</button>
+      <button type="button" class="ghost-btn" id="skip">Skip this question</button>
+      <button type="button" class="ghost-btn" id="report-open">Report a question or comment</button>
+      <button type="button" class="ghost-btn danger" id="quit">End game</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-premium" class="sheet" aria-labelledby="premium-title">
+    <h2 id="premium-title">⭐ Duel of Wits Premium</h2>
+    <ul class="features" id="premium-features"></ul>
+    <div id="premium-buy">
+      <p class="hint" id="premium-note">Buying Premium arrives with the Android app. Testers with an unlock code can enter it here.</p>
+      <form id="unlock-form" class="unlock-form">
+        <label for="unlock-code" class="sr-only">Unlock code</label>
+        <input id="unlock-code" placeholder="Unlock code" autocapitalize="characters" maxlength="40">
+        <button class="small-btn">Unlock</button>
+      </form>
+      <p class="form-msg" id="unlock-msg" role="status"></p>
+    </div>
+    <div id="premium-owned" hidden>
+      <p class="owned">Premium is unlocked on this device. Enjoy!</p>
+      <button type="button" class="link-btn" id="premium-forget">Remove Premium from this device</button>
+    </div>
+    <button type="button" class="ghost-btn" data-close>Close</button>
+  </dialog>
+
+  <dialog id="dlg-report" class="sheet" aria-labelledby="report-title">
+    <h2 id="report-title">Report</h2>
+    <p class="hint report-about" id="report-about"></p>
+    <form id="report-form">
+      <div class="report-reasons">
+        <label><input type="radio" name="reason" value="wrong-answer" checked> The answer is wrong</label>
+        <label><input type="radio" name="reason" value="unfair-ruling"> The ruling was unfair</label>
+        <label><input type="radio" name="reason" value="inappropriate"> Offensive or inappropriate</label>
+        <label><input type="radio" name="reason" value="other"> Something else</label>
+      </div>
+      <label for="report-note" class="sr-only">Details</label>
+      <textarea id="report-note" rows="3" maxlength="500" placeholder="Anything else we should know? (optional)"></textarea>
+      <div class="sheet-actions">
+        <button class="play-btn">Send report</button>
+        <button type="button" class="ghost-btn" data-close>Cancel</button>
+      </div>
+      <p class="form-msg" id="report-msg" role="status"></p>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="js/data.js"></script>
+  <script src="js/judge.js"></script>
+  <script src="js/bank.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/sfx.js"></script>
+  <script src="js/voice.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
