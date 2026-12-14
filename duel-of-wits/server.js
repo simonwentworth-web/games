@@ -35,6 +35,7 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json; charset=utf-8'
 };
+const APP_ORIGINS = ['https://localhost', 'capacitor://localhost', 'http://localhost'];
 const BATCH_SIZE = 10;
 const AVOID_LIMIT = 80;
 
@@ -53,6 +54,8 @@ function createServer(options) {
       unlockCode: process.env.PREMIUM_UNLOCK_CODE || '',
       secret: process.env.ENTITLEMENT_SECRET || '',
       dataDir: process.env.DATA_DIR || path.join(ROOT, 'data'),
+      // Pages on other origins allowed to call the API: the Android app's WebView by default.
+      corsOrigins: process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean) : APP_ORIGINS,
       limits: { questions: 6, judge: 40, tts: 60, transcribe: 30, unlock: 5, report: 10 }, // per client per minute
       fetch: globalThis.fetch,
       log: console
@@ -71,6 +74,21 @@ function createServer(options) {
 
   function sendJson(res, status, data) {
     send(res, status, JSON.stringify(data), { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+  }
+
+  /** Let the Android app (and any other listed origin) call the API. True when the request was a preflight, now answered. */
+  function cors(req, res) {
+    const origin = req.headers.origin;
+    if (!origin || !opts.corsOrigins.includes(origin)) return false;
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    if (req.method !== 'OPTIONS') return false;
+    send(res, 204, '', {
+      'Access-Control-Allow-Methods': 'GET, HEAD, POST',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Duel-Pass',
+      'Access-Control-Max-Age': '600'
+    });
+    return true;
   }
 
   function clientIp(req) {
@@ -370,6 +388,7 @@ function createServer(options) {
     } catch (_) {
       return send(res, 400, 'Bad request');
     }
+    if (url.pathname.startsWith('/api/') && cors(req, res)) return;
     const route = routes[`${req.method} ${url.pathname}`];
     if (route) {
       return Promise.resolve(route(req, res, url)).catch((err) => {

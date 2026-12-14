@@ -9,6 +9,13 @@
 
   const D = root.DWData;
   const PASS_KEY = 'duel.pass';
+  // The Android app sets DW_CONFIG.apiBase to the game server's address (js/config.js, written at
+  // build time). On the web the server serves the page, so the API is on the same origin.
+  const BASE = (() => {
+    const b = String((root.DW_CONFIG && root.DW_CONFIG.apiBase) || '').trim();
+    return b && !b.endsWith('/') ? b + '/' : b;
+  })();
+  const url = (path) => BASE + path;
 
   function withTimeout(ms) {
     const ctrl = new AbortController();
@@ -19,7 +26,7 @@
   async function call(path, init, ms) {
     const t = withTimeout(ms || 10000);
     try {
-      const res = await fetch(path, Object.assign({ signal: t.signal }, init));
+      const res = await fetch(url(path), Object.assign({ signal: t.signal }, init));
       let data = null;
       try {
         data = await res.json();
@@ -53,6 +60,9 @@
   }
 
   const api = {
+    /** Where the game server is, or '' when it is this page's own origin. */
+    base: BASE,
+
     /** Server capabilities, or null when there is no game server. */
     async config() {
       try {
@@ -105,7 +115,7 @@
     },
 
     ttsUrl(text, personality) {
-      return `api/tts?p=${encodeURIComponent(personality)}&text=${encodeURIComponent(text.slice(0, 400))}&pass=${encodeURIComponent(pass())}`;
+      return url(`api/tts?p=${encodeURIComponent(personality)}&text=${encodeURIComponent(text.slice(0, 400))}&pass=${encodeURIComponent(pass())}`);
     },
 
     async transcribe(blob, question) {

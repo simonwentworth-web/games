@@ -77,7 +77,8 @@
       enabled = !!on;
     },
     vibrate(pattern) {
-      if (navigator.vibrate) navigator.vibrate(pattern);
+      if (root.DWNative) root.DWNative.vibrate(Array.isArray(pattern) ? pattern[0] : pattern);
+      else if (navigator.vibrate) navigator.vibrate(pattern);
     }
   };
 })(typeof self !== 'undefined' ? self : this);

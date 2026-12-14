@@ -1,0 +1,3 @@
+node_modules/
+# Built from the game by scripts/build-www.js
+www/

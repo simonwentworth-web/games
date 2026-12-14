@@ -8,8 +8,11 @@ middle starts and pauses the game. A quizmaster with a personality you choose re
 question aloud. The first team to buzz answers out loud, and the quizmaster rules on the answer:
 full credit, half credit, or a point off.
 
-This folder is the **Phase 1 prototype**: a web app that runs in Chrome on Android, built so it
-can be wrapped as a real Android app later (see [Road to the Play Store](#road-to-the-play-store)).
+It runs two ways:
+
+- **On the web.** Chrome on Android plays it straight from the game server.
+- **As an Android app.** The same game is built in [`mobile/`](mobile/), where it uses the
+  phone's own voice and speech recognition. See [The Android app](#the-android-app).
 
 ## How a game works
 
@@ -68,7 +71,7 @@ The paid features are the ones that cost the most to run: studio voices and AI h
 
 **Unlocking in this prototype**: there's no payment yet. Set `PREMIUM_UNLOCK_CODE` on the server
 and testers can type that code in the Premium sheet. They get a signed pass that lasts a year.
-In the Android app, a verified Google Play purchase will issue the same pass (see below).
+Once Google Play Billing is added, a verified purchase will issue the same pass (see below).
 
 ## Run it
 
@@ -105,6 +108,7 @@ OPENAI_API_KEY=sk-... PREMIUM_UNLOCK_CODE=letmein npm start
 | `PREMIUM_UNLOCK_CODE` | none | Lets testers unlock Premium with this code |
 | `ENTITLEMENT_SECRET` | generated | Signs premium passes and questions; otherwise one is kept in `data/secret.key` |
 | `DATA_DIR` | `data/` | Where the secret and player reports are kept |
+| `CORS_ORIGINS` | the Android app | Comma-separated pages on other origins allowed to call the API; defaults to the app's `https://localhost` |
 | `PORT` | `8080` | Port to listen on |
 
 The model defaults were OpenAI's current small models in December 2026; change them with the
@@ -119,9 +123,10 @@ retries without it.
 
 ## How judging works
 
-1. **Hearing.** Chrome's speech recognition listens from the moment a team buzzes, shows the
-   words as they come, and keeps listening through "um…" until the time runs out. It returns up
-   to three guesses at what was said. AI hearing (premium) records the answer instead, stops
+1. **Hearing.** The phone's speech recognition listens from the moment a team buzzes and keeps
+   listening through "um…" until the time runs out. It returns up to three guesses at what was
+   said. In Chrome it also shows the words as they come. The Android app uses Android's own
+   recogniser. AI hearing (premium) records the answer instead, stops
    about a second after the speaker goes quiet, and sends it to OpenAI with the question as
    context (never the answer, so it can't be nudged towards it). If the microphone is blocked,
    the game pauses and switches to typed answers instead of marking the team wrong.
@@ -147,16 +152,34 @@ retries without it.
   content to offer this. Reports are added to `data/reports.jsonl`.
 - Recent answers are remembered on the phone and sent with the next request, so games don't repeat.
 
+## The Android app
+
+[`mobile/`](mobile/) packages this game as an Android app with Capacitor. Its build script copies
+the page, styles and scripts from this folder each time, so there's one copy of the game. In the
+app, the quizmaster speaks with Android's text-to-speech and answers are heard by Android's
+speech recogniser, through native plugins. Android's WebView can't do either through the web
+APIs.
+
+```bash
+cd mobile
+npm install
+DUEL_SERVER_URL=https://your-server.example npm run apk
+```
+
+Leave out `DUEL_SERVER_URL` for an app that plays offline with the built-in questions. See
+[mobile/README.md](mobile/README.md) for what you need installed, putting it on a phone, and
+releasing on Google Play.
+
 ## Road to the Play Store
 
 - **Phase 1, this prototype.** Play it with real people. The biggest open question is whether
   the phone's speech recognition is good enough in a noisy room; AI hearing exists so you can
   compare the two.
-- **Phase 2, Android app.** Wrap this folder with [Capacitor](https://capacitorjs.com). It can
-  use native speech recognition and text-to-speech plugins in place of the browser ones (only
-  `js/voice.js` changes). Host the server (any Node host), point the app at it, and run the
-  closed test Google Play requires of new personal developer accounts (currently 12 testers for
-  14 days).
+- **Phase 2, Android app (done, in `mobile/`).** Next steps:
+  - Try it on real phones, especially speech in a noisy room.
+  - Host the server on any Node host and build the app with its address.
+  - Run the closed test Google Play requires of new personal developer accounts (currently 12
+    testers for 14 days).
 - **Phase 3, Premium.** Add Google Play Billing, for example through RevenueCat's Capacitor
   plugin. Replace `/api/unlock` with an endpoint that checks the purchase token with Google and
   then issues the same signed pass. Nothing else on the server needs to change. Add a privacy
@@ -181,6 +204,7 @@ ai.js                 OpenAI calls: questions, fact-check, judge, voice, transcr
 entitlements.js       signed premium passes and question signatures
 assets/               logo, favicon, app icons, social preview image
 tests/                node:test suites
+mobile/               the Android app (Capacitor): build script, native bridge, Android project
 ```
 
 ## Tests
@@ -189,7 +213,8 @@ tests/                node:test suites
 npm test
 ```
 
-There are 34 tests. They cover:
+There are 35 tests here, plus 9 for the Android app's native bridge (`cd mobile && npm test`).
+They cover:
 
 - **The rules engine:** buzzing and lockout, steals, penalties, half credit, silence, pause and
   resume (including a ruling that arrives during a pause), the head start, skip, changing a
@@ -198,4 +223,6 @@ There are 34 tests. They cover:
 - **The settings and premium rules.**
 - **The question bank:** every built-in question must accept its own answers.
 - **The server, against a fake OpenAI:** batching, the fact-check, signatures, premium gating,
-  fallbacks, rate limits and reports.
+  fallbacks, rate limits, reports and calls from the app.
+- **The native bridge, against stand-in plugins:** hearing an answer, listening through silence,
+  a recogniser that never answers, a blocked microphone, and a voice that fails or is cut off.

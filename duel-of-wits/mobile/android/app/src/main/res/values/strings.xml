@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Duel of Wits</string>
+    <string name="title_activity_main">Duel of Wits</string>
+    <string name="package_name">com.duelofwits.app</string>
+    <string name="custom_url_scheme">com.duelofwits.app</string>
+</resources>

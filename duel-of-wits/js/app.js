@@ -215,7 +215,7 @@
     segmented(
       $('#hearing'),
       [
-        { value: 'device', label: 'Phone', disabled: !V.canRecognise(), title: 'This browser can’t recognise speech. Answers will be typed instead.' },
+        { value: 'device', label: 'Phone', disabled: !V.canRecognise(), title: 'Speech recognition isn’t available here. Answers will be typed instead.' },
         { value: 'ai', label: 'AI', locked: aiHearOk && !prem, disabled: !aiHearOk, title: 'AI hearing needs the game server with AI turned on.' }
       ],
       s.hearing,
@@ -224,7 +224,13 @@
 
     const notes = [];
     if (!V.hasVoice()) notes.push('This device has no built-in voice, so the questions will be shown on screen.');
-    if (!V.canRecognise() && !aiHearOk) notes.push('This browser can’t recognise speech, so teams will type their answers. Chrome on Android can.');
+    if (!V.canRecognise() && !aiHearOk) {
+      notes.push(
+        V.native
+          ? 'This phone has no speech recognition service, so teams will type their answers. The Google app adds one.'
+          : 'This browser can’t recognise speech, so teams will type their answers. Chrome on Android can.'
+      );
+    }
     $('#capability-hint').textContent = notes.join(' ') || 'The phone’s own voice and speech recognition are free. Studio voices and AI hearing sound and listen better.';
 
     $('#ai-status').textContent = !cfg
@@ -269,8 +275,10 @@
     $('#unlock-form').hidden = !(app.cfg && app.cfg.unlock);
     $('#premium-note').textContent =
       app.cfg && app.cfg.unlock
-        ? 'Buying Premium arrives with the Android app. Testers with an unlock code can enter it here.'
-        : 'Buying Premium arrives with the Android app, through Google Play.';
+        ? 'Buying Premium through Google Play is coming soon. Testers with an unlock code can enter it here.'
+        : V.native && !app.cfg
+          ? 'Premium needs the game server, and buying it through Google Play is coming soon.'
+          : 'Buying Premium through Google Play is coming soon.';
     $('#unlock-msg').textContent = '';
     $('#dlg-premium').showModal();
   }
@@ -331,6 +339,11 @@
 
     app.game = { settings: final, questions: payload.questions, intro: payload.intro, source: payload.source };
     app.answerMode = final.hearing === 'ai' && app.cfg && app.cfg.aiHearing && V.canRecord() ? 'ai' : V.canRecognise() ? 'device' : 'typing';
+    if (app.answerMode === 'device' && V.native && !(await V.requestMic())) {
+      if (token !== app.loadToken) return;
+      app.answerMode = 'typing';
+      toast('No microphone, so answers will be typed. You can allow it in Android Settings › Apps › Duel of Wits.', 7000);
+    }
     app.engine = window.DWEngine.createEngine({
       settings: final,
       questions: payload.questions,
@@ -442,7 +455,8 @@
         app.engine.setTiming({ graceMs: 15000 });
         dispatch({ type: 'pause' });
         openPause();
-        toast(r.error === 'network' ? 'Speech recognition needs an internet connection. Answers will be typed for now.' : 'The microphone is blocked, so answers will be typed. Allow the microphone in your browser settings to speak them.', 7000);
+        const where = V.native ? 'Android Settings › Apps › Duel of Wits' : 'your browser settings';
+        toast(r.error === 'network' ? 'Speech recognition needs an internet connection. Answers will be typed for now.' : `The microphone is blocked, so answers will be typed. Allow the microphone in ${where} to speak them.`, 7000);
         return;
       }
       dispatch({ type: 'heard', id: f.id, text: r.text, alternatives: r.alternatives });
@@ -553,6 +567,7 @@
   }
 
   async function keepAwake(on) {
+    if (window.DWNative) return window.DWNative.keepAwake(on);
     try {
       if (on && 'wakeLock' in navigator && !app.wakeLock) {
         app.wakeLock = await navigator.wakeLock.request('screen');

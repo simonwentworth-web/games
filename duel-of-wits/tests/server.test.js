@@ -244,3 +244,32 @@ test('rate-limits new games', async () => {
     assert.equal((await post(`${base}/api/questions`, { settings: {} })).status, 429);
   });
 });
+
+test('the Android app can call the API across origins, other sites cannot', async () => {
+  await withServer({}, async (base) => {
+    const pre = await fetch(base + '/api/judge', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://localhost', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,x-duel-pass' }
+    });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get('access-control-allow-origin'), 'https://localhost');
+    assert.match(pre.headers.get('access-control-allow-headers'), /X-Duel-Pass/);
+
+    const cfg = await fetch(base + '/api/config', { headers: { Origin: 'https://localhost' } });
+    assert.equal(cfg.status, 200);
+    assert.equal(cfg.headers.get('access-control-allow-origin'), 'https://localhost');
+
+    const other = await fetch(base + '/api/config', { headers: { Origin: 'https://evil.example' } });
+    assert.equal(other.headers.get('access-control-allow-origin'), null);
+    const otherPre = await fetch(base + '/api/judge', { method: 'OPTIONS', headers: { Origin: 'https://evil.example' } });
+    assert.equal(otherPre.headers.get('access-control-allow-origin'), null);
+    assert.equal(otherPre.status, 404);
+
+    const page = await fetch(base + '/', { headers: { Origin: 'https://localhost' } });
+    assert.equal(page.headers.get('access-control-allow-origin'), null); // only the API is shared
+  });
+  await withServer({ corsOrigins: ['https://quiz.example'] }, async (base) => {
+    const res = await fetch(base + '/api/config', { headers: { Origin: 'https://quiz.example' } });
+    assert.equal(res.headers.get('access-control-allow-origin'), 'https://quiz.example');
+  });
+});

@@ -12,8 +12,11 @@
 (function (root) {
   'use strict';
 
-  const synth = root.speechSynthesis || null;
-  const SR = root.SpeechRecognition || root.webkitSpeechRecognition || null;
+  // In the Android app, the phone's own voice and recogniser come through native plugins
+  // (mobile/src/native.js): the WebView's Web Speech API doesn't work there.
+  const N = root.DWNative || null;
+  const synth = N ? null : root.speechSynthesis || null;
+  const SR = N ? null : root.SpeechRecognition || root.webkitSpeechRecognition || null;
   const LANG = /^en\b/i.test(navigator.language || '') ? navigator.language : 'en-GB';
   let voices = [];
 
@@ -57,6 +60,21 @@
         resolve();
       };
       const watch = setTimeout(finish, estimateMs(text, persona.device.rate) + 4000);
+      if (N && N.canSpeak()) {
+        N.speak(text, { lang: LANG, pitch: persona.device.pitch, rate: persona.device.rate }).then((ok) => {
+          if (ok || done) return finish();
+          // The phone couldn't say it: give the players time to read it instead.
+          clearTimeout(watch);
+          setTimeout(finish, estimateMs(text, 1));
+        });
+        active = {
+          stop() {
+            finish();
+            N.stopSpeaking();
+          }
+        };
+        return;
+      }
       if (!synth) {
         // No voice on this device: give the players time to read instead.
         clearTimeout(watch);
@@ -136,6 +154,7 @@
     if (active) active.stop();
     active = null;
     if (synth) synth.cancel();
+    if (N) N.stopSpeaking();
   }
 
   /** Speak a line. Resolves when it has finished (or was stopped). */
@@ -155,6 +174,7 @@
 
   // ---------- listening: the phone's speech recognition ----------
   function listenDevice(opts) {
+    if (N) return N.listen({ ms: opts.ms, lang: LANG, onInterim: opts.onInterim, isFiller: root.DWJudge.isOnlyFiller });
     let resolveDone;
     const done = new Promise((r) => (resolveDone = r));
     const startedAt = Date.now();
@@ -351,8 +371,11 @@
     listenRecord,
     ensureMic,
     releaseMic,
-    hasVoice: () => !!synth,
-    canRecognise: () => !!SR,
+    native: !!N,
+    hasVoice: () => (N ? N.canSpeak() : !!synth),
+    canRecognise: () => (N ? N.canRecognise() : !!SR),
+    /** Ask for the microphone before the game, so the prompt doesn't interrupt a question. */
+    requestMic: () => (N ? N.requestMic() : Promise.resolve(true)),
     canRecord: () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && root.MediaRecorder),
     unlock() {
       // Prime speech synthesis inside a user gesture (needed on some Android builds).
