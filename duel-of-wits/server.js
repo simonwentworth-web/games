@@ -3,23 +3,23 @@
  * Duel of Wits — the game server (no dependencies).
  *
  *   npm start                          serve the game on http://localhost:8080 (built-in questions)
- *   OPENAI_API_KEY=sk-... npm start    AI questions, AI judging, studio voices and AI hearing
+ *   OPENAI_API_KEY=sk-... npm start    AI questions, AI judging, AI quizmaster voices, AI hearing
  *   PREMIUM_UNLOCK_CODE=... npm start  lets testers unlock premium with that code
  *
  * The API key never leaves this server. Questions it sends out are signed, so /api/judge only
- * rules on real quiz questions; premium features check a signed pass; everything is rate-limited
- * per client because every AI call costs money.
+ * rules on real quiz questions; the quizmaster's voice needs a game ticket; premium features check
+ * a signed pass; everything is rate-limited per client because every AI call costs money.
  */
 'use strict';
 
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { Readable } = require('stream');
 const D = require('./js/data.js');
 const J = require('./js/judge.js');
 const { pickFromBank } = require('./js/bank.js');
 const { createAI } = require('./ai.js');
+const { createStudio } = require('./studio.js');
 const { createEntitlements, loadSecret } = require('./entitlements.js');
 
 const ROOT = __dirname;
@@ -46,7 +46,7 @@ function createServer(options) {
       baseUrl: process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
       questionModel: process.env.OPENAI_QUESTION_MODEL || 'gpt-5.4-mini',
       judgeModel: process.env.OPENAI_JUDGE_MODEL || 'gpt-6-luna',
-      ttsModel: process.env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts',
+      voiceModel: process.env.OPENAI_VOICE_MODEL || 'gpt-realtime-2.1-mini',
       transcribeModel: process.env.OPENAI_TRANSCRIBE_MODEL || 'gpt-transcribe',
       reasoningEffort: process.env.OPENAI_REASONING_EFFORT === undefined ? 'low' : process.env.OPENAI_REASONING_EFFORT,
       studioVoice: process.env.STUDIO_VOICE !== 'off',
@@ -56,13 +56,20 @@ function createServer(options) {
       dataDir: process.env.DATA_DIR || path.join(ROOT, 'data'),
       // Pages on other origins allowed to call the API: the Android app's WebView by default.
       corsOrigins: process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean) : APP_ORIGINS,
-      limits: { questions: 6, judge: 40, tts: 60, transcribe: 30, unlock: 5, report: 10 }, // per client per minute
+      // Behind a hosting service's proxy every request comes from the proxy, so the player's
+      // address has to come from X-Forwarded-For. Only turn this on behind a proxy you trust.
+      trustProxy: /^(1|true|yes)$/i.test(process.env.TRUST_PROXY || ''),
+      limits: { questions: 6, judge: 40, tts: 90, sample: 12, transcribe: 30, unlock: 5, report: 10 }, // per client per minute
       fetch: globalThis.fetch,
+      WebSocket: globalThis.WebSocket,
       log: console
     },
     options
   );
   const ai = opts.apiKey ? createAI(opts) : null;
+  const studio = opts.apiKey && opts.studioVoice ? createStudio({ apiKey: opts.apiKey, baseUrl: opts.baseUrl, model: opts.voiceModel, WebSocket: opts.WebSocket, log: opts.log }) : null;
+  let voiceStatus = studio ? 'unchecked' : 'off'; // 'ok' or 'failed' after the start-up check
+  const ticketUse = new Map(); // game ticket id -> lines spoken
   const passes = createEntitlements(loadSecret(opts.secret, opts.dataDir));
   const hits = new Map(); // `${bucket}:${ip}` -> recent timestamps
 
@@ -92,6 +99,10 @@ function createServer(options) {
   }
 
   function clientIp(req) {
+    if (opts.trustProxy) {
+      const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+      if (forwarded) return forwarded;
+    }
     return req.socket.remoteAddress || 'unknown';
   }
 
@@ -133,10 +144,10 @@ function createServer(options) {
   function config() {
     return {
       ai: !!ai,
-      studioVoice: !!ai && opts.studioVoice,
+      studioVoice: !!studio && voiceStatus !== 'failed',
       aiHearing: !!ai,
       unlock: !!opts.unlockCode,
-      models: ai ? ai.models : null
+      models: ai ? Object.assign({}, ai.models, { voice: studio ? studio.model : null }) : null
     };
   }
 
@@ -155,6 +166,7 @@ function createServer(options) {
       accept: q.accept || [],
       partial: q.partial || [],
       fact: q.fact || '',
+      lead: q.lead || '',
       source: q.source
     });
   }
@@ -220,7 +232,8 @@ function createServer(options) {
       questions = questions.concat(pickFromBank(settings, slots.slice(questions.length), used));
     }
     const source = questions.every((q) => q.source === 'ai') ? 'ai' : questions.some((q) => q.source === 'ai') ? 'mixed' : 'bank';
-    sendJson(res, 200, { settings, downgraded, intro, notice, source, questions: questions.slice(0, settings.count).map(publicQuestion) });
+    const ticket = studio ? passes.issueTicket({ p: settings.personality, n: settings.count }) : '';
+    sendJson(res, 200, { settings, downgraded, intro, notice, source, ticket, questions: questions.slice(0, settings.count).map(publicQuestion) });
   }
 
   // ---------- judging ----------
@@ -263,28 +276,62 @@ function createServer(options) {
     }
   }
 
-  // ---------- voice and hearing (premium) ----------
+  // ---------- the quizmaster's voice ----------
+  // GET /api/tts?t=<game ticket>&text=<line>[&k=q]   a line from a game (k=q: a question, checked word for word)
+  // GET /api/tts?p=<quizmaster>&sample=1             the quizmaster's sample line, for the setup screen
+  // Audio comes back as raw 16-bit little-endian PCM at 24 kHz, streamed as it's spoken.
   async function handleTts(req, res, url) {
-    if (!ai || !opts.studioVoice) return sendJson(res, 404, { error: 'No studio voice on this server.' });
-    if (!isPremium(req, url)) return sendJson(res, 403, { error: 'Studio voices are a premium feature.' });
-    const text = D.cleanText(url.searchParams.get('text'), 400);
-    if (!text) return sendJson(res, 400, { error: 'Nothing to say.' });
-    if (!allow(req, 'tts')) return sendJson(res, 429, { error: 'Too many lines from here. Try again in a minute.' });
-    try {
-      const upstream = await ai.speech({ text, personality: D.getPersonality(url.searchParams.get('p')).id });
+    if (!studio || voiceStatus === 'failed') return sendJson(res, 404, { error: 'No AI voices on this server.' });
+    let text;
+    let personaId;
+    let strict = false;
+    if (url.searchParams.get('sample') === '1') {
+      const persona = D.getPersonality(url.searchParams.get('p'));
+      if (!allow(req, 'sample')) return sendJson(res, 429, { error: 'Too many samples. Try again in a minute.' });
+      text = D.sampleLine(persona);
+      personaId = persona.id;
+    } else {
+      const ticket = passes.checkTicket(url.searchParams.get('t'));
+      if (!ticket) return sendJson(res, 403, { error: 'Start a game to hear the quizmaster.' });
+      text = D.cleanText(url.searchParams.get('text'), 400);
+      if (!text) return sendJson(res, 400, { error: 'Nothing to say.' });
+      const used = ticketUse.get(ticket.g) || 0;
+      if (used >= 30 + (Number(ticket.n) || 10) * 12) return sendJson(res, 429, { error: 'This game has used up its lines.' });
+      if (!allow(req, 'tts')) return sendJson(res, 429, { error: 'Too many lines from here. Try again in a minute.' });
+      ticketUse.set(ticket.g, used + 1);
+      if (ticketUse.size > 20000) ticketUse.delete(ticketUse.keys().next().value);
+      personaId = ticket.p; // the game's quizmaster: a ticket can't switch to another one
+      strict = url.searchParams.get('k') === 'q';
+    }
+    if (req.method === 'HEAD') {
+      return send(res, 200, '', { 'Content-Type': 'application/octet-stream' });
+    }
+    let started = false;
+    const start = () => {
+      if (started) return;
+      started = true;
       res.writeHead(200, {
-        'Content-Type': upstream.headers.get('content-type') || 'audio/mpeg',
-        'Cache-Control': 'private, max-age=3600',
+        'Content-Type': 'application/octet-stream',
+        'X-Audio-Format': `pcm16le; rate=${studio.sampleRate}; channels=1`,
+        'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff'
       });
-      if (req.method === 'HEAD' || !upstream.body) return res.end();
-      Readable.fromWeb(upstream.body).on('error', () => res.destroy()).pipe(res);
+    };
+    try {
+      await studio.line(text, personaId, strict).subscribe((chunk) => {
+        start();
+        if (!res.destroyed) res.write(chunk);
+      });
+      start();
+      res.end();
     } catch (err) {
-      opts.log.error('[tts]', err.message);
-      sendJson(res, 502, { error: 'The studio voice failed.' });
+      opts.log.error('[voice]', err.message);
+      if (!started) sendJson(res, 502, { error: 'The quizmaster’s voice failed.' });
+      else res.destroy();
     }
   }
 
+  // ---------- AI hearing (premium) ----------
   async function handleTranscribe(req, res, url) {
     if (!ai) return sendJson(res, 404, { error: 'No AI hearing on this server.' });
     if (!isPremium(req, url)) return sendJson(res, 403, { error: 'AI hearing is a premium feature.' });
@@ -339,12 +386,13 @@ function createServer(options) {
       line: D.cleanText(body.line, 300),
       source: D.cleanText(body.source, 10)
     };
+    // Into the log as well as the file: on hosting services the disk is often wiped on restart.
+    opts.log.log('[report]', JSON.stringify(entry));
     try {
       fs.mkdirSync(opts.dataDir, { recursive: true });
       fs.appendFileSync(path.join(opts.dataDir, 'reports.jsonl'), JSON.stringify(entry) + '\n');
     } catch (err) {
-      opts.log.error('[report]', err.message);
-      return sendJson(res, 500, { error: 'Could not save the report.' });
+      opts.log.warn('[report] not saved to disk:', err.message);
     }
     sendJson(res, 200, { ok: true });
   }
@@ -381,7 +429,27 @@ function createServer(options) {
     'POST /api/report': handleReport
   };
 
-  return http.createServer((req, res) => {
+  /**
+   * Try the AI voice once (and again later if it fails), so a wrong key or a retired voice model
+   * shows up in the logs at start-up, and the app falls back to the phone's voice instead of
+   * failing line by line.
+   */
+  async function checkVoice({ retryMs = 10 * 60000 } = {}) {
+    if (!studio) return voiceStatus;
+    const t0 = Date.now();
+    try {
+      const audio = await studio.render('Testing, testing, one two three.', 'max', false);
+      voiceStatus = 'ok';
+      opts.log.log(`Voice check: OK (${studio.model}, ${(audio.length / 2 / studio.sampleRate).toFixed(1)} s of audio in ${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+    } catch (err) {
+      voiceStatus = 'failed';
+      opts.log.error(`Voice check FAILED (${studio.model}): ${err.message}. Quizmasters will use the phone's voice; trying again in ${Math.round(retryMs / 60000)} minutes.`);
+      if (retryMs) setTimeout(() => checkVoice({ retryMs }), retryMs).unref();
+    }
+    return voiceStatus;
+  }
+
+  const server = http.createServer((req, res) => {
     let url;
     try {
       url = new URL(req.url, 'http://localhost');
@@ -404,15 +472,19 @@ function createServer(options) {
       send(res, 400, 'Bad request');
     }
   });
+  server.checkVoice = checkVoice;
+  return server;
 }
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 8080;
-  createServer().listen(port, () => {
+  const server = createServer();
+  server.listen(port, () => {
     const key = !!process.env.OPENAI_API_KEY;
     console.log(`Duel of Wits running at http://localhost:${port}`);
-    console.log(key ? 'AI: on (questions, judging, studio voices, AI hearing)' : 'AI: off — built-in questions and local judging (set OPENAI_API_KEY to turn it on)');
+    console.log(key ? 'AI: on (questions, judging, quizmaster voices, AI hearing)' : 'AI: off — built-in questions and local judging (set OPENAI_API_KEY to turn it on)');
     console.log(process.env.PREMIUM_UNLOCK_CODE ? 'Premium: testers can unlock with PREMIUM_UNLOCK_CODE' : 'Premium: no unlock code set');
+    if (key) server.checkVoice();
   });
 }
 

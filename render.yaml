@@ -1,0 +1,23 @@
+# Render Blueprint for the Duel of Wits game server (see duel-of-wits/README.md, "Put it online").
+# In Render: New > Blueprint, pick this repository. You'll be asked for the two secret values.
+services:
+  - type: web
+    name: duel-of-wits
+    runtime: node
+    rootDir: duel-of-wits
+    plan: free # "starter" ($7/month) never sleeps; on "free" the first game after a quiet spell waits up to a minute
+    buildCommand: echo "No build step"
+    startCommand: node server.js
+    healthCheckPath: /api/config
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: OPENAI_API_KEY
+        sync: false # paste your OpenAI key when Render asks; it never leaves the server
+      - key: PREMIUM_UNLOCK_CODE
+        sync: false # a code testers can type to unlock Premium (leave empty for none)
+      - key: ENTITLEMENT_SECRET
+        generateValue: true # signs Premium passes and game tickets; keeps them valid across restarts
+      - key: TRUST_PROXY
+        value: "1" # Render's proxy passes on each player's address, for fair rate limits

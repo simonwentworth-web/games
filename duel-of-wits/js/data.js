@@ -80,7 +80,7 @@
       premium: false,
       style: 'Max Velvet, a smooth, warm, classic TV game-show host: upbeat, a little cheesy, full of showbiz sparkle and generous with praise',
       device: { pitch: 1, rate: 1.02 },
-      studio: { voice: 'cedar', instructions: 'Smooth, warm, upbeat TV game-show host. Confident, with a touch of showbiz sparkle and playful drama.' },
+      studio: { voice: 'cedar', instructions: 'Voice: a smooth, warm baritone TV game-show host with a light mid-Atlantic accent. Upbeat and confident, a little showbiz sparkle, playful drama before big moments. Lively pace.' },
       lines: {
         intro: [
           "Good evening, and welcome to Duel of Wits! I'm Max Velvet. Tonight, {team1} take on {team2}. Fingers on buzzers... let's play!",
@@ -106,7 +106,7 @@
       premium: false,
       style: "Professor Hoot, a kindly owl professor: gentle, encouraging, delighted by curiosity, says 'hoo-hoo' now and then and loves a fun fact",
       device: { pitch: 1.12, rate: 0.94 },
-      studio: { voice: 'fable', instructions: 'Kindly, gentle British professor. Patient and warm, delighted by curiosity, with a soft chuckle.' },
+      studio: { voice: 'ballad', instructions: 'Voice: a kindly old professor who is also an owl. Gentle, slightly posh British accent, warm and unhurried, delighted by curiosity, with a soft chuckle. Says "hoo-hoo" softly, like a gentle owl.' },
       lines: {
         intro: [
           'Hello, hello, my clever friends! Professor Hoot here. {team1} and {team2}, sharpen those brains and get ready to buzz. Let us begin!',
@@ -132,7 +132,7 @@
       premium: true,
       style: 'Dame Frost, an icy, exacting quizmaster: crisp, dry and unimpressed, with withering one-liners; her praise is rare and grudging',
       device: { pitch: 0.92, rate: 0.96 },
-      studio: { voice: 'shimmer', instructions: 'Cool, crisp and unimpressed. Dry, clipped delivery with small dramatic pauses.' },
+      studio: { voice: 'sage', instructions: 'Voice: an icy, exacting grande dame. Crisp, clipped upper-class English accent, cool and unimpressed, dry wit, small dramatic pauses before the verdict. Measured pace.' },
       lines: {
         intro: [
           "Good evening. I'm Dame Frost. {team1}, {team2}: I expect accuracy, speed and no excuses. Begin.",
@@ -155,7 +155,7 @@
       premium: true,
       style: "Captain Blaze, a boisterous pirate captain: says 'arr' and 'me hearties', uses treasure and sea metaphors, loud and theatrical",
       device: { pitch: 0.82, rate: 1 },
-      studio: { voice: 'ash', instructions: 'Boisterous, hearty pirate captain. Theatrical and loud, rolling his Rs, laughing easily.' },
+      studio: { voice: 'ash', instructions: 'Voice: a boisterous pirate captain. Hearty, gravelly West Country pirate accent, theatrical and booming, rolls his Rs, laughs easily, full of swagger. Brisk pace.' },
       lines: {
         intro: [
           "Ahoy, me hearties! Captain Blaze here. {team1} and {team2}, the treasure goes to the sharpest crew. Hoist the buzzers and let's sail!",
@@ -178,7 +178,7 @@
       premium: true,
       style: "Circuit, a grumpy robot quizmaster: deadpan and literal, full of computer jargon ('does not compute', 'beep'), secretly fond of the players",
       device: { pitch: 0.6, rate: 1.04 },
-      studio: { voice: 'onyx', instructions: 'Deadpan robotic monotone, slightly glitchy, with very dry humour.' },
+      studio: { voice: 'echo', instructions: 'Voice: a grumpy quiz-show robot. Flat, deadpan, slightly mechanical monotone with crisp consonants and even rhythm, tiny pauses between phrases as if processing. Very dry humour, no warmth in the voice.' },
       lines: {
         intro: [
           'Booting up. I am Circuit, your quizmaster. {team1} versus {team2}. Probability of fun: moderate. Begin.',
@@ -201,7 +201,7 @@
       premium: true,
       style: 'Roxy Rocket, a breathless sports commentator: huge energy, football-commentary metaphors, celebrates everything',
       device: { pitch: 1.2, rate: 1.12 },
-      studio: { voice: 'nova', instructions: 'Explosive, breathless sports commentator with huge energy who celebrates everything.' },
+      studio: { voice: 'marin', instructions: 'Voice: a breathless British sports commentator in the final minute of a cup final. Huge energy, fast, rising excitement, punchy emphasis, celebrates everything.' },
       lines: {
         intro: [
           "Hello and welcome to Duel of Wits! I'm Roxy Rocket and the crowd is going wild! {team1}! {team2}! Let's get this match started!",
@@ -224,7 +224,7 @@
       premium: true,
       style: "Granny Gumdrop, a sweet, doting granny who is secretly fiercely competitive: calls everyone 'dear' or 'poppet' and makes baking references",
       device: { pitch: 1.16, rate: 0.9 },
-      studio: { voice: 'coral', instructions: 'Sweet, doting grandmother. Warm and cosy, with a cheeky competitive streak.' },
+      studio: { voice: 'coral', instructions: 'Voice: a sweet, doting grandmother with a soft Northern English accent. Warm, cosy and slightly slower, but with a cheeky, fiercely competitive edge when it counts.' },
       lines: {
         intro: [
           "Hello, my darlings! Granny Gumdrop here. {team1}, {team2}, I've baked a quiz, and I want to see who's been paying attention. Let's go!",
@@ -249,7 +249,7 @@
     free: {
       maxQuestions: 10,
       maxCustomTopics: 0,
-      studioVoice: false,
+      studioVoice: true, // every quizmaster speaks with an AI voice when the server is reachable
       aiHearing: false,
       handicap: false
     },
@@ -265,7 +265,6 @@
   // Shown on the upgrade sheet.
   const PREMIUM_FEATURES = [
     { icon: '🎭', title: 'All 7 quizmasters', text: 'Dame Frost, Captain Blaze, Circuit, Roxy Rocket and Granny Gumdrop join Max and Professor Hoot.' },
-    { icon: '🎙️', title: 'Studio voices', text: 'Lifelike AI voices acted in character, instead of the phone’s built-in voice.' },
     { icon: '👂', title: 'Sharper hearing', text: 'AI transcription that copes better with names, places and noisy rooms.' },
     { icon: '🗂️', title: 'Every topic + your own', text: '10 more topics, plus up to 3 custom topics of your choice (“dinosaurs”, “90s pop”…).' },
     { icon: '🧠', title: 'Brainbox & Ramp up', text: 'Expert questions, or a game that gets harder as it goes.' },
@@ -274,7 +273,7 @@
   ];
 
   const DEFAULT_SETTINGS = {
-    teams: ['Red Team', 'Blue Team'],
+    teams: ['Berry Team', 'Teal Team'],
     audience: 'family',
     personality: 'max',
     topics: ['general', 'science', 'geography', 'history', 'animals', 'sport'],
@@ -285,7 +284,7 @@
     steals: true,
     penalty: true,
     showText: true,
-    voice: 'device', // 'device' | 'studio'
+    voice: 'studio', // 'studio' (AI voice when online) | 'device' (the phone's own voice)
     hearing: 'device', // 'device' | 'ai'
     handicapTeam: -1, // index of the team whose buzzer unlocks late, -1 for none
     handicapSec: 2
@@ -302,6 +301,11 @@
   const getDifficulty = (id) => DIFFICULTY_MAP[id] || null;
   const getAudience = (id) => AUDIENCE_MAP[id] || null;
   const getPersonality = (id) => PERSONALITY_MAP[id] || PERSONALITY_MAP.max;
+
+  /** What a quizmaster says when you tap "Hear a sample" on the setup screen. */
+  function sampleLine(persona) {
+    return fillLine(persona.lines.intro[0], { team1: DEFAULT_SETTINGS.teams[0], team2: DEFAULT_SETTINGS.teams[1] });
+  }
 
   function cleanText(value, max) {
     return String(value == null ? '' : value)
@@ -381,7 +385,7 @@
       out[key] = typeof src[key] === 'boolean' ? src[key] : DEFAULT_SETTINGS[key];
     }
 
-    out.voice = src.voice === 'studio' ? 'studio' : 'device';
+    out.voice = src.voice === 'device' ? 'device' : 'studio';
     if (out.voice === 'studio' && !tier.studioVoice) {
       out.voice = 'device';
       downgraded.push('studio voice');
@@ -495,6 +499,7 @@
     levelFor,
     shuffle,
     fillLine,
+    sampleLine,
     pick,
     formatScore,
     sayScore,

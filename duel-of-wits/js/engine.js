@@ -100,7 +100,8 @@
 
     function spokenQuestion(i) {
       const last = i === questions.length - 1 && questions.length > 1;
-      return (last ? 'Final question. ' : `Question ${i + 1}. `) + questions[i].q;
+      const lead = questions[i].lead ? questions[i].lead.trim() + ' ' : ''; // the quizmaster's in-character lead-in
+      return lead + (last ? 'Final question. ' : `Question ${i + 1}. `) + questions[i].q;
     }
 
     function canSteal(team) {

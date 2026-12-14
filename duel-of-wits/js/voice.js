@@ -1,8 +1,8 @@
 /*
  * Duel of Wits — the quizmaster's voice and ears.
  *
- * Speaking: the phone's built-in voice (speechSynthesis), or a studio voice streamed from the
- * server as MP3 (premium), falling back to the built-in voice if that fails.
+ * Speaking: the quizmaster's AI voice, streamed from the server and played through Web Audio,
+ * falling back to the phone's own voice when there's no connection or the AI voice fails.
  * Listening: the phone's speech recognition (fast, free), or AI hearing (premium): record the
  * answer, stop when the speaker goes quiet, and send it to the server to transcribe.
  *
@@ -43,7 +43,7 @@
 
   // ---------- speaking ----------
   let active = null;
-  const prefetched = new Map(); // url -> HTMLAudioElement
+  const prefetched = new Map(); // url -> Promise<Uint8Array|null> of AI voice audio
 
   function estimateMs(text, rate) {
     const words = String(text).split(/\s+/).filter(Boolean).length;
@@ -106,47 +106,162 @@
     });
   }
 
-  function speakStudio(url, text, persona) {
-    return new Promise((resolve) => {
-      const audio = prefetched.get(url) || new Audio(url);
-      prefetched.delete(url);
-      let done = false;
-      let watch = setTimeout(() => fallback(), 9000); // nothing playing after 9s: give up on it
-      const cleanup = () => {
-        clearTimeout(watch);
-        audio.onended = audio.onerror = audio.onplaying = null;
+  // The AI voice arrives from the server as raw 16-bit PCM at 24 kHz, streamed while the
+  // quizmaster is still speaking. It is played through Web Audio, chunk by chunk, so the first
+  // words play almost at once.
+  const VOICE_RATE = 24000;
+
+  function pcmToFloat(bytes) {
+    const n = bytes.length >> 1;
+    const out = new Float32Array(n);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, n * 2);
+    for (let i = 0; i < n; i++) out[i] = view.getInt16(i * 2, true) / 32768;
+    return out;
+  }
+
+  /** Plays PCM chunks back to back. */
+  function createPlayer(ctx) {
+    let next = 0;
+    let queued = 0;
+    let ended = false;
+    let stopped = false;
+    let onDone = null;
+    const sources = new Set();
+    let pending = new Uint8Array(0);
+    const check = () => {
+      if (ended && queued === 0 && onDone) onDone();
+    };
+    function play(samples) {
+      if (stopped || !samples.length) return;
+      const buf = ctx.createBuffer(1, samples.length, VOICE_RATE);
+      buf.getChannelData(0).set(samples);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      const now = ctx.currentTime;
+      if (next < now + 0.02) next = now + 0.06; // first chunk, or we fell behind: leave a hair of room
+      src.start(next);
+      next += buf.duration;
+      queued++;
+      sources.add(src);
+      src.onended = () => {
+        sources.delete(src);
+        queued--;
+        check();
       };
+    }
+    return {
+      push(bytes, flush) {
+        // Keep whole samples, and gather ~0.15 s before scheduling to avoid crackles.
+        const joined = new Uint8Array(pending.length + bytes.length);
+        joined.set(pending);
+        joined.set(bytes, pending.length);
+        const minBytes = flush ? 2 : VOICE_RATE * 2 * 0.15;
+        if (joined.length < minBytes) {
+          pending = joined;
+          return;
+        }
+        const usable = joined.length - (joined.length % 2);
+        play(pcmToFloat(joined.subarray(0, usable)));
+        pending = joined.slice(usable);
+      },
+      end(cb) {
+        if (pending.length >= 2) this.push(new Uint8Array(0), true);
+        ended = true;
+        onDone = cb;
+        check();
+      },
+      get secondsLeft() {
+        return Math.max(0, next - ctx.currentTime);
+      },
+      stop() {
+        stopped = true;
+        for (const src of sources) {
+          try {
+            src.stop();
+          } catch (_) {
+            /* already stopped */
+          }
+        }
+        sources.clear();
+      }
+    };
+  }
+
+  async function* streamBytes(url, signal) {
+    const cached = prefetched.get(url);
+    if (cached) {
+      prefetched.delete(url);
+      const bytes = await cached;
+      if (bytes) {
+        yield bytes;
+        return;
+      }
+    }
+    const res = await fetch(url, { signal });
+    if (!res.ok || !res.body) throw new Error('voice ' + res.status);
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      if (value && value.length) yield value;
+    }
+  }
+
+  function speakStudio(url, text, persona) {
+    const ctx = root.DWSfx && root.DWSfx.context();
+    if (!ctx || !root.fetch) return speakDevice(text, persona);
+    return new Promise((resolve) => {
+      const ctrl = new AbortController();
+      const player = createPlayer(ctx);
+      let done = false;
+      let heard = false;
       const finish = () => {
         if (done) return;
         done = true;
-        cleanup();
+        clearTimeout(watch);
         resolve();
       };
       const fallback = () => {
         if (done) return;
         done = true;
-        cleanup();
-        audio.pause();
+        clearTimeout(watch);
+        ctrl.abort();
+        player.stop();
         speakDevice(text, persona).then(resolve);
       };
-      audio.onended = finish;
-      audio.onerror = fallback;
-      audio.onplaying = () => {
-        clearTimeout(watch);
-        const left = isFinite(audio.duration) ? (audio.duration - audio.currentTime) * 1000 : estimateMs(text, 1);
-        watch = setTimeout(finish, left + 3000);
-      };
-      const played = audio.play();
-      if (played && played.catch) played.catch(fallback);
+      // Nothing after 10 s (a cold server, a dropped connection): the phone's voice takes over.
+      let watch = setTimeout(fallback, 10000);
       active = {
         stop() {
           if (done) return;
           done = true;
-          cleanup();
-          audio.pause();
+          clearTimeout(watch);
+          ctrl.abort();
+          player.stop();
           resolve();
         }
       };
+      (async () => {
+        try {
+          for await (const bytes of streamBytes(url, ctrl.signal)) {
+            if (done) return;
+            if (!heard) {
+              heard = true;
+              clearTimeout(watch);
+              watch = setTimeout(finish, estimateMs(text, 0.7) + 8000); // never hang on a stalled stream
+            }
+            player.push(bytes);
+          }
+          if (done) return;
+          if (!heard) return fallback(); // an empty answer: the server couldn't voice it
+          player.end(finish);
+        } catch (_) {
+          if (done) return;
+          if (!heard) fallback();
+          else player.end(finish); // cut off part-way: finish what we have
+        }
+      })();
     });
   }
 
@@ -163,12 +278,14 @@
     return opts.studioUrl ? speakStudio(opts.studioUrl, text, opts.persona) : speakDevice(text, opts.persona);
   }
 
+  /** Fetch a line ahead of time (the next question), so it plays the moment it's needed. */
   function prefetch(url) {
-    if (!url || prefetched.has(url)) return;
-    const audio = new Audio();
-    audio.preload = 'auto';
-    audio.src = url;
-    prefetched.set(url, audio);
+    if (!url || prefetched.has(url) || !root.fetch) return;
+    const job = fetch(url)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .then((buf) => (buf && buf.byteLength ? new Uint8Array(buf) : null))
+      .catch(() => null);
+    prefetched.set(url, job);
     while (prefetched.size > 4) prefetched.delete(prefetched.keys().next().value);
   }
 

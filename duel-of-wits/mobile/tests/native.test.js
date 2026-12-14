@@ -10,7 +10,7 @@ const vm = require('vm');
 const esbuild = require('esbuild');
 
 const MODULES = {
-  '@capacitor/core': 'export const Capacitor = globalThis.__fake.Capacitor;',
+  '@capacitor/core': 'export const Capacitor = globalThis.__fake.Capacitor; export const SystemBars = globalThis.__fake.SystemBars; export const SystemBarsStyle = { Dark: "DARK", Light: "LIGHT", Default: "DEFAULT" };',
   '@capacitor-community/text-to-speech': 'export const TextToSpeech = globalThis.__fake.TextToSpeech; export const QueueStrategy = { Flush: 0, Add: 1 };',
   '@capacitor-community/speech-recognition': 'export const SpeechRecognition = globalThis.__fake.SpeechRecognition;',
   '@capacitor-community/keep-awake': 'export const KeepAwake = globalThis.__fake.KeepAwake;',
@@ -45,7 +45,7 @@ const plain = (v) => JSON.parse(JSON.stringify(v)); // objects from the sandbox 
 
 /** Load the bridge with a scripted recogniser. Each start() takes the next outcome in `runs`. */
 async function load({ native = true, runs = [], permission = 'granted', speak } = {}) {
-  const calls = { start: [], stop: 0, speak: [], ttsStop: 0, awake: [], vibrate: [] };
+  const calls = { start: [], stop: 0, speak: [], ttsStop: 0, awake: [], vibrate: [], bars: [] };
   const fake = {
     Capacitor: { isNativePlatform: () => native, getPlatform: () => (native ? 'android' : 'web') },
     TextToSpeech: {
@@ -77,7 +77,8 @@ async function load({ native = true, runs = [], permission = 'granted', speak } 
       keepAwake: () => (calls.awake.push(true), Promise.resolve()),
       allowSleep: () => (calls.awake.push(false), Promise.resolve())
     },
-    Haptics: { vibrate: (o) => (calls.vibrate.push(o.duration), Promise.resolve()) }
+    Haptics: { vibrate: (o) => (calls.vibrate.push(o.duration), Promise.resolve()) },
+    SystemBars: { setStyle: (o) => (calls.bars.push(o.style), Promise.resolve()) }
   };
   const ctx = { __fake: fake, setTimeout, clearTimeout, console };
   ctx.window = ctx;
@@ -173,4 +174,12 @@ test('keep-awake and haptics go to the plugins', async () => {
   N.vibrate(5000);
   assert.deepEqual(calls.awake, [true, false]);
   assert.deepEqual(calls.vibrate, [80, 400]);
+});
+
+test('the system bars follow the screen: light icons on the dark board, dark ones on cream', async () => {
+  const { N, calls } = await load();
+  N.barStyle(true);
+  N.barStyle(false);
+  await wait(0);
+  assert.deepEqual(plain(calls.bars), ['DARK', 'LIGHT']);
 });

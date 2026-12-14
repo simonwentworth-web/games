@@ -1,11 +1,17 @@
 /*
  * Duel of Wits — the app: setup screen, game board, results, and the glue between the engine
- * (rules), the voice (speaking and listening), the server (questions and judging) and the screen.
+ * (rules), the voice (speaking and listening), the server (questions, judging, AI voices) and
+ * the screen.
+ *
+ * Online first: when the game server ("the studio") answers, the quizmasters write the questions,
+ * judge the answers and speak with their AI voices. When it doesn't, the game plays offline with
+ * the built-in questions, judged and read aloud on the phone.
  */
 (function () {
   'use strict';
 
   const D = window.DWData;
+  const A = window.DWArt;
   const J = window.DWJudge;
   const V = window.DWVoice;
   const S = window.DWSfx;
@@ -14,14 +20,20 @@
   const $ = (sel, el) => (el || document).querySelector(sel);
   const $$ = (sel, el) => Array.from((el || document).querySelectorAll(sel));
   const SETTINGS_KEY = 'duel.settings';
+  const SETTINGS_VERSION_KEY = 'duel.settingsVersion';
   const RECENT_KEY = 'duel.recent';
+  const RETRY_AFTER_MS = 2 * 60 * 1000; // a failed call to the studio isn't retried at game start sooner than this
+  const TILTS = [-4, 3, -2, 4, -3, 2, 0, -5];
 
   const app = {
     settings: null, // what the setup screen shows (may include premium picks)
     premium: false,
-    cfg: null, // server capabilities, null when there is no server
+    cfg: null, // server capabilities, null when the studio isn't reachable
     engine: null,
-    game: null, // { settings, questions, intro, source }
+    game: null, // { settings, questions, intro, source, ticket }
+    loading: null, // { persona, settings, stage, tip }
+    stopWaiting: null,
+    sampling: null, // the quizmaster whose sample is playing
     answerMode: 'device', // device | ai | typing
     timers: new Map(),
     listener: null,
@@ -52,11 +64,34 @@
   }
   const saveSettings = () => save(SETTINGS_KEY, app.settings);
 
+  /** Saved settings, brought up to date: games saved before the AI voices get them, and the new team colours' names. */
+  function loadSettings() {
+    const saved = load(SETTINGS_KEY, null);
+    let raw = saved || D.DEFAULT_SETTINGS;
+    if (saved && load(SETTINGS_VERSION_KEY, 1) < 2) {
+      const old = ['Red Team', 'Blue Team'];
+      raw = Object.assign({}, saved, {
+        voice: 'studio',
+        teams: [0, 1].map((i) => (saved.teams && saved.teams[i] && saved.teams[i] !== old[i] ? saved.teams[i] : D.DEFAULT_SETTINGS.teams[i]))
+      });
+    }
+    const settings = D.sanitizeSettings(raw, true).settings;
+    if (saved && load(SETTINGS_VERSION_KEY, 1) < 2) save(SETTINGS_KEY, settings);
+    save(SETTINGS_VERSION_KEY, 2);
+    return settings;
+  }
+
   // ---------- small UI helpers ----------
   function show(id) {
     for (const s of $$('.screen')) s.hidden = s.id !== id;
     document.body.dataset.screen = id;
     window.scrollTo(0, 0);
+    // Browser bar and Android status bar colours follow the screen.
+    const look = id === 'loading' && app.loading ? A.persona(app.loading.persona.id) : null;
+    const color = id === 'game' ? '#0B7A6E' : look ? look.bg : A.PAPER;
+    const meta = $('meta[name="theme-color"]');
+    if (meta) meta.content = color;
+    if (window.DWNative && window.DWNative.barStyle) window.DWNative.barStyle(id === 'game' || !!(look && look.fg === A.PAPER));
   }
 
   let toastTimer = 0;
@@ -73,15 +108,22 @@
     for (const [k, v] of Object.entries(attrs || {})) {
       if (k === 'class') node.className = v;
       else if (k === 'text') node.textContent = v;
+      else if (k === 'html') node.innerHTML = v; // only our own artwork (DWArt), never text from players or the server
       else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
       else if (v === true) node.setAttribute(k, '');
       else if (v !== false && v != null) node.setAttribute(k, v);
     }
-    for (const c of [].concat(children || [])) if (c) node.append(c);
+    for (const c of [].concat(children || [])) if (c != null && c !== false) node.append(c);
     return node;
   }
 
-  /** A row of radio-style buttons. Locked options open the premium sheet. */
+  const ico = (name, cls) => el('span', { class: cls || '', 'data-icon': name, 'aria-hidden': 'true', html: A.icon(name) });
+  const badge = (name, extra) => el('span', { class: 'badge' + (extra ? ' ' + extra : ''), 'aria-hidden': 'true', html: A.icon(name) });
+  function paintIcons(root) {
+    for (const n of $$('[data-icon]', root)) if (!n.firstElementChild) n.innerHTML = A.icon(n.dataset.icon);
+  }
+
+  /** A row of radio-style pills. Locked options open the premium sheet. */
   function segmented(container, options, current, onPick) {
     container.replaceChildren(
       ...options.map((o) =>
@@ -93,6 +135,7 @@
             class: 'seg' + (o.locked ? ' locked' : '') + (o.disabled ? ' disabled' : ''),
             'aria-checked': String(o.value === current),
             'aria-disabled': o.disabled ? 'true' : null,
+            'aria-label': o.locked ? `${o.label} (Premium)` : null,
             title: o.title || null,
             onclick: () => {
               if (o.disabled) return toast(o.title || 'Not available here.');
@@ -100,10 +143,121 @@
               onPick(o.value);
             }
           },
-          [o.label, o.locked ? el('span', { class: 'lock', text: ' 🔒' }) : null]
+          [o.label, o.locked ? ico('lock', 'lock-ico') : null]
         )
       )
     );
+  }
+
+  // ---------- the studio (game server) ----------
+  const link = window.DWLink.createLink({
+    probe: (ms) => API.probe(ms),
+    isOnline: () => navigator.onLine !== false,
+    onChange: onLinkChange
+  });
+
+  function onLinkChange(st) {
+    const wasOnline = !!app.cfg;
+    app.cfg = st.status === 'online' ? st.cfg : null;
+    renderLink();
+    if (st.status === 'online' && !wasOnline) checkPremium();
+    const screen = document.body.dataset.screen;
+    if (screen === 'setup') renderSetup();
+    if (screen === 'loading') renderLoading();
+  }
+
+  async function checkPremium() {
+    if (!API.hasPass()) return;
+    const ok = await API.checkPass();
+    if (ok === app.premium) return;
+    app.premium = ok;
+    if (!ok) {
+      app.settings = D.sanitizeSettings(app.settings, false).settings;
+      saveSettings();
+    }
+    if (document.body.dataset.screen === 'setup') renderSetup();
+  }
+
+  function linkWords(st) {
+    const cfg = st.cfg || {};
+    switch (st.status) {
+      case 'online':
+        return cfg.ai ? 'Online · AI quizmaster' : 'Online · AI switched off';
+      case 'waking':
+        return 'Waking the quizmaster…';
+      case 'offline':
+        return st.error === 'no-internet' ? 'Offline · no internet' : 'Offline · built-in questions';
+      case 'wrong':
+        return API.isApp ? 'Offline · server not found' : 'Offline · built-in questions';
+      case 'none':
+        return 'Offline · no server set';
+      default:
+        return 'Calling the studio…';
+    }
+  }
+
+  function linkExplain(st) {
+    const cfg = st.cfg || {};
+    switch (st.status) {
+      case 'online':
+        return cfg.ai
+          ? `Connected. The quizmasters write fresh questions for every game, judge your answers and speak with their own AI voices.${cfg.studioVoice ? '' : ' (Their voices are off on this server, so the phone reads the questions.)'}`
+          : 'Connected, but AI is switched off on this server, so the game uses the built-in questions, judged and read aloud on the phone.';
+      case 'waking':
+        return 'The game server was asleep and is waking up. That takes up to a minute; carry on setting up the game meanwhile.';
+      case 'wrong':
+        return API.isApp
+          ? 'Something answered at that address, but it isn’t a Duel of Wits game server. Check the address. Until then, the game plays offline.'
+          : 'This copy of the game runs without its game server, so it plays offline: built-in questions, judged and read aloud on the phone.';
+      case 'none':
+        return 'This app has no game server yet. Type your server’s address below to bring in the AI quizmasters. Until then, the game plays offline.';
+      case 'offline':
+        if (st.error === 'no-internet') return 'No internet connection. You can still play: built-in questions, judged and read aloud on the phone. The game reconnects when you’re back online.';
+        if (st.error === 'gave-up') return 'Playing offline for now: built-in questions, judged and read aloud on the phone. Tap Try again to call the studio.';
+        return 'The game server isn’t answering. You can still play offline: built-in questions, judged and read aloud on the phone.';
+      default:
+        return 'Calling the game server…';
+    }
+  }
+
+  function renderLink() {
+    const st = link.state;
+    $('#link-btn').dataset.status = st.status;
+    $('#link-text').textContent = linkWords(st);
+    $('#link-state').dataset.status = st.status;
+    $('#link-state-text').textContent = linkWords(st);
+    $('#link-explain').textContent = linkExplain(st);
+    $('#link-retry').hidden = ['connecting', 'waking', 'none'].includes(st.status);
+    $('#link-retry').textContent = st.status === 'online' ? 'Check again' : 'Try again';
+  }
+
+  const shortServer = (u) => String(u || '').replace(/^https:\/\//, '').replace(/\/$/, '');
+
+  function openLink() {
+    renderLink();
+    const form = $('#server-form');
+    form.hidden = !API.isApp;
+    $('#link-retry').className = API.isApp ? 'pill ghost' : 'pill solid';
+    if (API.isApp) {
+      $('#server-input').value = shortServer(API.server());
+      $('#server-reset').hidden = !API.builtInServer || API.server() === API.builtInServer;
+      $('#server-msg').textContent = '';
+    }
+    $('#dlg-link').showModal();
+  }
+
+  function saveServer(e) {
+    e.preventDefault();
+    try {
+      API.setServer($('#server-input').value);
+    } catch (err) {
+      $('#server-msg').textContent = err.message;
+      return;
+    }
+    $('#server-msg').textContent = '';
+    $('#server-input').value = shortServer(API.server());
+    $('#server-reset').hidden = !API.builtInServer || API.server() === API.builtInServer;
+    link.connect(true);
   }
 
   // ---------- setup screen ----------
@@ -112,45 +266,29 @@
     const prem = app.premium;
     const cfg = app.cfg;
 
-    $('#premium-btn').textContent = prem ? '⭐ Premium' : '⭐ Go Premium';
-    $('#premium-btn').classList.toggle('owned', prem);
-    $('#team0').value = s.teams[0];
-    $('#team1').value = s.teams[1];
+    const pb = $('#premium-btn');
+    pb.classList.toggle('owned', prem);
+    pb.setAttribute('aria-label', prem ? 'Premium (unlocked)' : 'Go Premium');
+    if (document.activeElement !== $('#team0')) $('#team0').value = s.teams[0];
+    if (document.activeElement !== $('#team1')) $('#team1').value = s.teams[1];
+
+    renderHosts();
 
     segmented($('#audience'), D.AUDIENCES.map((a) => ({ value: a.id, label: a.name })), s.audience, (v) => update({ audience: v }));
     $('#audience-blurb').textContent = D.getAudience(s.audience).blurb;
 
-    $('#hosts').replaceChildren(
-      ...D.PERSONALITIES.map((p) => {
-        const locked = p.premium && !prem;
-        return el(
-          'button',
-          {
-            type: 'button',
-            role: 'radio',
-            class: 'host-card' + (locked ? ' locked' : ''),
-            'aria-checked': String(p.id === s.personality),
-            onclick: () => (locked ? openPremium() : update({ personality: p.id }))
-          },
-          [
-            el('span', { class: 'host-icon', text: p.icon }),
-            el('span', { class: 'host-name', text: p.name + (locked ? ' 🔒' : '') }),
-            el('span', { class: 'host-tag', text: p.tagline })
-          ]
-        );
-      })
-    );
-
     $('#topics').replaceChildren(
-      ...D.TOPICS.map((t) => {
+      ...D.TOPICS.map((t, i) => {
         const locked = t.premium && !prem;
-        const on = s.topics.includes(t.id);
+        const on = s.topics.includes(t.id) && !locked;
         return el(
           'button',
           {
             type: 'button',
-            class: 'chip' + (locked ? ' locked' : ''),
-            'aria-pressed': String(on && !locked),
+            class: 'sticker' + (locked ? ' locked' : ''),
+            'aria-pressed': String(on),
+            'aria-label': locked ? `${t.name} (Premium)` : t.name,
+            style: `--tc:${A.topicColor(t.id)};--tilt:${TILTS[i % TILTS.length]}deg`,
             onclick: () => {
               if (locked) return openPremium();
               const topics = on ? s.topics.filter((x) => x !== t.id) : s.topics.concat(t.id);
@@ -158,17 +296,14 @@
               update({ topics });
             }
           },
-          [t.icon + ' ' + t.name, locked ? el('span', { class: 'lock', text: ' 🔒' }) : null]
+          [el('span', { class: 'blob', html: A.topicIcon(t.id) }), el('span', { class: 'sticker-name', text: t.name }), on ? badge('check') : locked ? badge('lock') : null]
         );
       })
     );
-    $('#custom-input').placeholder = prem ? 'Add your own topic, e.g. dinosaurs' : '🔒 Add your own topic (Premium)';
+    $('#custom-input').placeholder = prem ? 'Add your own topic, e.g. dinosaurs' : 'Your own topics (Premium)';
     $('#custom-list').replaceChildren(
       ...s.custom.map((c) =>
-        el('button', { type: 'button', class: 'chip custom', 'aria-pressed': 'true', title: 'Remove', onclick: () => update({ custom: s.custom.filter((x) => x !== c) }) }, [
-          '✏️ ' + c,
-          el('span', { class: 'x', text: ' ✕' })
-        ])
+        el('button', { type: 'button', class: 'tag', 'aria-label': `Remove the topic ${c}`, onclick: () => update({ custom: s.custom.filter((x) => x !== c) }) }, [c, ico('cross')])
       )
     );
 
@@ -190,23 +325,21 @@
     $('#opt-steals').checked = s.steals;
     $('#opt-text').checked = s.showText;
 
-    const hcLocked = !prem;
     $$('[data-premium]').forEach((n) => (n.hidden = prem));
     segmented(
       $('#handicap'),
-      [{ value: -1, label: 'Off' }].concat([0, 1].map((t) => ({ value: t, label: s.teams[t], locked: hcLocked }))),
+      [{ value: -1, label: 'Off' }].concat([0, 1].map((t) => ({ value: t, label: s.teams[t], locked: !prem }))),
       s.handicapTeam,
       (v) => update({ handicapTeam: v })
     );
     $('#handicap-sec-row').hidden = s.handicapTeam === -1;
     segmented($('#handicap-sec'), D.HANDICAP_SECONDS.map((n) => ({ value: n, label: n + 's' })), s.handicapSec, (v) => update({ handicapSec: v }));
 
-    const studioOk = !!(cfg && cfg.studioVoice);
     segmented(
       $('#voice'),
       [
-        { value: 'device', label: 'Phone' },
-        { value: 'studio', label: 'Studio', locked: studioOk && !prem, disabled: !studioOk, title: 'Studio voices need the game server with AI turned on.' }
+        { value: 'studio', label: 'AI voice' },
+        { value: 'device', label: 'Phone voice' }
       ],
       s.voice,
       (v) => update({ voice: v })
@@ -216,14 +349,22 @@
       $('#hearing'),
       [
         { value: 'device', label: 'Phone', disabled: !V.canRecognise(), title: 'Speech recognition isn’t available here. Answers will be typed instead.' },
-        { value: 'ai', label: 'AI', locked: aiHearOk && !prem, disabled: !aiHearOk, title: 'AI hearing needs the game server with AI turned on.' }
+        { value: 'ai', label: 'AI', locked: aiHearOk && !prem, disabled: !aiHearOk, title: 'AI hearing needs the game server.' }
       ],
       s.hearing,
       (v) => update({ hearing: v })
     );
 
     const notes = [];
-    if (!V.hasVoice()) notes.push('This device has no built-in voice, so the questions will be shown on screen.');
+    const studioUp = !!(cfg && cfg.studioVoice);
+    if (s.voice === 'studio') {
+      notes.push(
+        studioUp
+          ? 'The quizmasters’ voices are AI-generated. Without a connection, the phone’s own voice takes over.'
+          : 'The AI voices need the game server. Until it answers, the phone’s own voice reads the questions.'
+      );
+    }
+    if (!V.hasVoice()) notes.push('This device has no voice of its own, so offline the questions are shown on screen.');
     if (!V.canRecognise() && !aiHearOk) {
       notes.push(
         V.native
@@ -231,13 +372,62 @@
           : 'This browser can’t recognise speech, so teams will type their answers. Chrome on Android can.'
       );
     }
-    $('#capability-hint').textContent = notes.join(' ') || 'The phone’s own voice and speech recognition are free. Studio voices and AI hearing sound and listen better.';
+    $('#capability-hint').textContent = notes.join(' ') || 'The phone listens to the answers for free. AI hearing copes better with names and noisy rooms.';
 
-    $('#ai-status').textContent = !cfg
-      ? '📴 Offline mode: built-in questions, judged on the phone.'
-      : cfg.ai
-        ? '✨ AI quizmaster is on: fresh questions every game.'
-        : '📚 AI is off on this server: built-in questions, judged on the phone.';
+    const persona = D.getPersonality(D.sanitizeSettings(s, prem).settings.personality);
+    const st = link.state.status;
+    $('#ai-status').textContent =
+      st === 'online'
+        ? cfg.ai
+          ? `${persona.name} will write ${s.count} fresh questions.`
+          : 'Built-in questions, judged on the phone.'
+        : st === 'waking' || st === 'connecting'
+          ? 'The studio is waking up. Start whenever you like: we’ll wait.'
+          : 'Offline: built-in questions and the phone’s own voice.';
+  }
+
+  function renderHosts() {
+    const box = $('#hosts');
+    const left = box.scrollLeft;
+    const s = app.settings;
+    box.replaceChildren(
+      ...D.PERSONALITIES.map((p) => {
+        const look = A.persona(p.id);
+        const locked = p.premium && !app.premium;
+        const on = p.id === s.personality;
+        const playing = app.sampling === p.id;
+        return el('div', { class: 'host-card' + (locked ? ' locked' : ''), 'data-on': String(on), 'data-id': p.id, style: `--bg:${look.bg};--fg:${look.fg}` }, [
+          el(
+            'button',
+            {
+              type: 'button',
+              role: 'radio',
+              class: 'host-pick',
+              'aria-checked': String(on),
+              'aria-label': `${p.name}: ${p.tagline}${locked ? ' (Premium)' : ''}`,
+              onclick: () => {
+                if (locked) return openPremium();
+                update({ personality: p.id });
+                centerHost(true);
+              }
+            },
+            [el('span', { class: 'host-art', html: A.portrait(p.id) }), el('span', { class: 'host-name', text: p.name }), el('span', { class: 'host-tag', text: p.tagline })]
+          ),
+          el('button', { type: 'button', class: 'pill host-sample', onclick: () => previewVoice(p.id) }, [ico(playing ? 'pause' : 'speaker'), el('span', { class: 'sample-text', text: playing ? 'Stop' : 'Hear a sample' })]),
+          on ? badge('check') : locked ? badge('lock', 'lock') : null
+        ]);
+      })
+    );
+    box.scrollLeft = left;
+  }
+
+  function centerHost(smooth) {
+    const box = $('#hosts');
+    const card = $('.host-card[data-on="true"]', box);
+    if (!card) return;
+    const left = card.offsetLeft - (box.clientWidth - card.offsetWidth) / 2;
+    if (smooth && box.scrollTo) box.scrollTo({ left, behavior: 'smooth' });
+    else box.scrollLeft = left;
   }
 
   function update(patch) {
@@ -256,27 +446,37 @@
     input.value = '';
   }
 
-  function previewVoice() {
-    const s = D.sanitizeSettings(app.settings, app.premium).settings;
-    const persona = D.getPersonality(s.personality);
+  /** Play a quizmaster's sample line (tap again to stop). */
+  function previewVoice(id) {
+    if (app.sampling === id) {
+      V.stop();
+      return;
+    }
+    const persona = D.getPersonality(id);
     S.unlock();
-    const text = D.fillLine(persona.lines.intro[0], { team1: s.teams[0], team2: s.teams[1] });
-    const studio = s.voice === 'studio' && app.cfg && app.cfg.studioVoice && app.premium;
-    V.speak(text, { persona, studioUrl: studio ? API.ttsUrl(text, persona.id) : null });
+    V.unlock();
+    const s = app.settings;
+    const studio = s.voice === 'studio' && app.cfg && app.cfg.studioVoice;
+    const text = studio ? D.sampleLine(persona) : D.fillLine(persona.lines.intro[0], { team1: s.teams[0], team2: s.teams[1] });
+    app.sampling = id;
+    renderHosts();
+    V.speak(text, { persona, studioUrl: studio ? API.sampleUrl(persona.id) : null }).then(() => {
+      if (app.sampling !== id) return;
+      app.sampling = null;
+      if (document.body.dataset.screen === 'setup') renderHosts();
+    });
   }
 
   // ---------- premium ----------
   function openPremium() {
-    $('#premium-features').replaceChildren(
-      ...D.PREMIUM_FEATURES.map((f) => el('li', {}, [el('span', { class: 'f-icon', text: f.icon }), el('div', {}, [el('strong', { text: f.title }), el('p', { text: f.text })])]))
-    );
+    $('#premium-features').replaceChildren(...D.PREMIUM_FEATURES.map((f) => el('li', {}, [el('div', {}, [el('strong', { text: f.title }), el('p', { text: f.text })])])));
     $('#premium-buy').hidden = app.premium;
     $('#premium-owned').hidden = !app.premium;
     $('#unlock-form').hidden = !(app.cfg && app.cfg.unlock);
     $('#premium-note').textContent =
       app.cfg && app.cfg.unlock
         ? 'Buying Premium through Google Play is coming soon. Testers with an unlock code can enter it here.'
-        : V.native && !app.cfg
+        : !app.cfg
           ? 'Premium needs the game server, and buying it through Google Play is coming soon.'
           : 'Buying Premium through Google Play is coming soon.';
     $('#unlock-msg').textContent = '';
@@ -294,7 +494,7 @@
       $('#unlock-msg').textContent = '';
       $('#dlg-premium').close();
       renderSetup();
-      toast('⭐ Premium unlocked. Enjoy!');
+      toast('Premium unlocked. Enjoy!');
     } catch (err) {
       $('#unlock-msg').textContent = err.message || 'That didn’t work.';
     }
@@ -304,23 +504,77 @@
   const TIPS = [
     'Buzz the moment you know: you can interrupt the question.',
     'Say just the answer: “Paris”, not “I think it might be Paris”.',
-    'Tap ⏸ in the middle to pause. You can challenge a ruling from there.',
+    'Tap pause in the middle to stop the clock. You can challenge a ruling from there.',
     'Lay the phone flat between the teams, with the screen facing up.',
     'A wrong answer hands the other team a chance to steal.'
   ];
 
-  async function startGame() {
+  function renderLoading() {
+    const L = app.loading;
+    if (!L) return;
+    const look = A.persona(L.persona.id);
+    const box = $('#loading');
+    box.style.setProperty('--bg', look.bg);
+    box.style.setProperty('--fg', look.fg);
+    $('#loading-name').textContent = L.persona.name;
+    if ($('#loading-art').dataset.id !== L.persona.id) {
+      $('#loading-art').innerHTML = A.portrait(L.persona.id);
+      $('#loading-art').dataset.id = L.persona.id;
+    }
+    const st = link.state.status;
+    let eyebrow = 'Your quizmaster';
+    let title = `is writing ${L.settings.count} questions…`;
+    let about = 'Tip';
+    let tip = L.tip;
+    if (L.stage === 'studio') {
+      eyebrow = 'Calling the studio';
+      title = st === 'waking' ? 'is waking up…' : 'is on the way…';
+      about = 'Why the wait';
+      tip =
+        st === 'waking'
+          ? 'The game server was asleep. Waking it takes up to a minute; after that it’s quick. Or play offline now, with the built-in questions.'
+          : 'Checking that the game server is there.';
+    } else if (L.stage === 'shuffling') {
+      title = 'is shuffling the question cards…';
+    }
+    $('#loading-eyebrow').textContent = eyebrow;
+    $('#loading-title').textContent = title;
+    $('#loading-about').textContent = about;
+    $('#loading-tip').textContent = tip;
+    $('#loading-offline').hidden = L.stage === 'shuffling';
+  }
+
+  /** Whether to wait for the studio before a game: it's on its way, or it failed a while ago. */
+  function shouldWaitForStudio() {
+    const st = link.state.status;
+    if (st === 'connecting' || st === 'waking' || st === 'idle') return true;
+    return st === 'offline' && link.state.error !== 'no-internet' && !link.failedWithin(RETRY_AFTER_MS);
+  }
+
+  async function startGame(opts) {
+    const offline = !!(opts && opts.offline);
+    V.stop();
+    app.sampling = null;
     const { settings, downgraded } = D.sanitizeSettings(app.settings, app.premium);
     const persona = D.getPersonality(settings.personality);
     const token = ++app.loadToken;
-    $('#loading-host').textContent = persona.icon;
-    $('#loading-title').textContent = app.cfg && app.cfg.ai ? `${persona.name} is writing ${settings.count} questions…` : 'Shuffling the question cards…';
-    $('#loading-tip').textContent = 'Tip: ' + D.pick(TIPS);
+    app.loading = { persona, settings, stage: 'studio', tip: D.pick(TIPS) };
+
+    if (!offline && shouldWaitForStudio()) {
+      renderLoading();
+      show('loading');
+      await Promise.race([link.connect(), new Promise((r) => (app.stopWaiting = r))]);
+      app.stopWaiting = null;
+      if (token !== app.loadToken) return;
+    }
+    const online = !offline && !!app.cfg;
+    app.loading.stage = online && app.cfg.ai ? 'writing' : 'shuffling';
+    renderLoading();
     show('loading');
 
     let payload;
     try {
-      payload = await API.questions(settings, load(RECENT_KEY, []).slice(-80), !!app.cfg);
+      payload = await API.questions(settings, load(RECENT_KEY, []).slice(-80), online);
     } catch (err) {
       if (token !== app.loadToken) return;
       show('setup');
@@ -336,8 +590,9 @@
     const dropped = Array.from(new Set(downgraded.concat(payload.downgraded || [])));
     if (dropped.length) toast('Premium only, switched off: ' + dropped.join(', ') + '.');
     else if (payload.notice) toast(payload.notice);
+    else if (online && payload.source === 'bank') toast('The studio couldn’t write questions just now, so these are from the built-in set.');
 
-    app.game = { settings: final, questions: payload.questions, intro: payload.intro, source: payload.source };
+    app.game = { settings: final, questions: payload.questions, intro: payload.intro, source: payload.source, ticket: (online && payload.ticket) || '' };
     app.answerMode = final.hearing === 'ai' && app.cfg && app.cfg.aiHearing && V.canRecord() ? 'ai' : V.canRecognise() ? 'device' : 'typing';
     if (app.answerMode === 'device' && V.native && !(await V.requestMic())) {
       if (token !== app.loadToken) return;
@@ -358,15 +613,25 @@
     render();
   }
 
+  /** "Play offline instead": stop waiting for the studio (or for its questions). */
+  function playOffline() {
+    if (link.busy()) link.giveUp();
+    if (app.stopWaiting) app.stopWaiting();
+    startGame({ offline: true });
+  }
+
   function setupBoard() {
     const { settings } = app.game;
     for (const t of [0, 1]) {
       const half = $(`.half[data-team="${t}"]`);
       $('.team-name', half).textContent = settings.teams[t];
       half.setAttribute('aria-label', `${settings.teams[t]} buzzer`);
+      $('.buzz-label', half).dataset.v = '';
     }
-    $('#host-mini').textContent = app.engine.persona.icon;
-    $('#host-line').textContent = 'Tap ▶ when everyone is ready.';
+    const mini = $('#host-mini');
+    mini.innerHTML = A.portrait(app.engine.persona.id);
+    mini.style.setProperty('--bg', A.persona(app.engine.persona.id).bg);
+    $('#host-line').textContent = 'Tap play when everyone is ready.';
   }
 
   // ---------- running the engine ----------
@@ -377,9 +642,10 @@
     render();
   }
 
+  /** The quizmaster's AI voice: when it's chosen, the server has it, and this game has a ticket. */
   function useStudio() {
     const s = app.game.settings;
-    return s.voice === 'studio' && app.premium && app.cfg && app.cfg.studioVoice;
+    return s.voice === 'studio' && !!app.game.ticket && !!(app.cfg && app.cfg.studioVoice);
   }
 
   function runEffects(fx) {
@@ -388,14 +654,15 @@
       switch (f.type) {
         case 'speak': {
           const id = f.id;
-          V.speak(f.text, { persona, studioUrl: useStudio() ? API.ttsUrl(f.text, persona.id) : null }).then(() => dispatch({ type: 'speechDone', id }));
+          const studioUrl = useStudio() ? API.ttsUrl(f.text, app.game.ticket, f.kind === 'question') : null;
+          V.speak(f.text, { persona, studioUrl }).then(() => dispatch({ type: 'speechDone', id }));
           break;
         }
         case 'stopSpeech':
           V.stop();
           break;
         case 'prefetch':
-          if (useStudio()) V.prefetch(API.ttsUrl(f.text, persona.id));
+          if (useStudio()) V.prefetch(API.ttsUrl(f.text, app.game.ticket, true));
           break;
         case 'listen':
           startListening(f);
@@ -510,7 +777,7 @@
         });
         result = { verdict: out.verdict, line: out.line, source: 'ai' };
       } catch (_) {
-        /* keep the local ruling */
+        /* no connection: keep the phone's own ruling */
       }
     }
     dispatch(Object.assign({ type: 'judged', id: f.id }, result));
@@ -532,12 +799,13 @@
     openPause();
   }
 
+  const VERDICT_ICON = { correct: 'check', partial: 'half', incorrect: 'cross' };
+
   function openPause() {
     const dlg = $('#dlg-pause');
-    const v = app.engine.view();
     const box = $('#challenge');
     const all = app.engine.history();
-    const r = all.length ? Object.assign({ index: all.length - 1 }, all[all.length - 1]) : null;
+    const r = all.length ? all[all.length - 1] : null;
     if (r) {
       const names = app.game.settings.teams;
       const word = { correct: 'right', partial: 'half right', incorrect: 'wrong' }[r.verdict];
@@ -597,7 +865,13 @@
     app.tick = 0;
   }
 
-  const ICON = { correct: '✓', partial: '½', incorrect: '✗' };
+  /** Set the buzzer's label: text, or 'icon:name' for a drawn symbol. Skips unchanged labels. */
+  function setLabel(node, value) {
+    if (node.dataset.v === value) return;
+    node.dataset.v = value;
+    if (value.startsWith('icon:')) node.innerHTML = A.icon(value.slice(5));
+    else node.textContent = value;
+  }
 
   function render() {
     if (!app.engine || document.body.dataset.screen !== 'game') return;
@@ -631,15 +905,17 @@
       half.dataset.ruling = ruling ? ruling.verdict : '';
 
       $('.team-score', half).textContent = D.formatScore(v.scores[t]);
-      $('.q-text', half).textContent = s.showText && asking && q ? q.q : '';
+      const qText = s.showText && asking && q ? q.q : '';
+      const qEl = $('.q-text', half);
+      if (qEl.textContent !== qText) qEl.textContent = qText;
 
       let label = '';
       let status = '';
       if (v.paused) label = 'Paused';
       else if (v.phase === 'ready') label = 'Ready?';
-      else if (v.phase === 'intro') label = 'Get ready…';
+      else if (v.phase === 'intro') label = 'Get ready';
       else if (['reading', 'open'].includes(v.phase)) {
-        label = live ? 'BUZZ!' : hadGo ? 'Had a go' : locked ? `Wait ${Math.ceil(locked / 1000)}` : '';
+        label = live ? 'Buzz!' : hadGo ? 'Had a go' : locked ? `Wait ${Math.ceil(locked / 1000)}` : '';
         if (v.phase === 'open' && v.steal && live) status = 'Steal it!';
       } else if (mine) {
         label = v.phase === 'judging' ? 'Hmm…' : String(Math.ceil(left / 1000) || '');
@@ -647,7 +923,7 @@
       } else if (theirs) {
         status = `${s.teams[1 - t]} ${v.phase === 'judging' ? 'answered' : 'is answering…'}`;
       } else if (ruling) {
-        label = ICON[ruling.verdict];
+        label = 'icon:' + VERDICT_ICON[ruling.verdict];
         status = (ruling.points > 0 ? '+' : '') + D.formatScore(ruling.points);
       } else if (v.phase === 'reveal' && q) {
         status = `Answer: ${q.answer}`;
@@ -655,16 +931,16 @@
         status = `Answer: ${q.answer}`;
       } else if (['outro', 'finished'].includes(v.phase)) {
         const sc = v.scores;
-        label = sc[t] > sc[1 - t] ? '🏆' : sc[t] === sc[1 - t] ? '🤝' : '';
+        label = sc[t] > sc[1 - t] ? 'icon:crown' : sc[t] === sc[1 - t] ? 'Draw' : '';
       }
-      $('.buzz-label', half).textContent = label;
+      setLabel($('.buzz-label', half), label);
       $('.status', half).textContent = status;
       const heard = mine || theirs ? (v.phase === 'judging' ? v.heard : app.live[v.buzzed]) || '' : '';
       $('.heard', half).textContent = heard ? `“${heard}”` : '';
     }
 
     // centre strip
-    const progress = v.phase === 'ready' ? `${v.total} questions` : v.index >= 0 ? `Q ${Math.min(v.index + 1, v.total)} / ${v.total}` : 'Intro';
+    const progress = v.phase === 'ready' ? `${v.total} questions` : v.index >= 0 ? `Q ${Math.min(v.index + 1, v.total)}/${v.total}` : 'Intro';
     $('#progress').textContent = progress;
     const btn = $('#main-btn');
     const showPlay = v.phase === 'ready' || v.paused || v.phase === 'finished';
@@ -701,11 +977,16 @@
     const s = app.game.settings;
     const sc = app.engine.scores();
     const winner = sc[0] === sc[1] ? -1 : sc[0] > sc[1] ? 0 : 1;
+    $('#results-eyebrow').textContent = winner === -1 ? 'Final scores' : 'And the winner is';
     $('#results-title').textContent = winner === -1 ? 'It’s a draw!' : `${s.teams[winner]} win!`;
-    $('.trophy').textContent = winner === -1 ? '🤝' : '🏆';
+    $('#results-title').style.setProperty('--win', winner === 0 ? 'var(--berry)' : winner === 1 ? 'var(--teal)' : 'var(--ink)');
     $('#final-scores').replaceChildren(
       ...[0, 1].map((t) =>
-        el('div', { class: `final t${t}` + (t === winner ? ' winner' : '') }, [el('span', { class: 'final-name', text: s.teams[t] }), el('span', { class: 'final-score', text: D.formatScore(sc[t]) })])
+        el('div', { class: `final t${t}` + (t === winner ? ' winner' : '') }, [
+          el('span', { class: 'final-name', text: s.teams[t] }),
+          el('span', { class: 'final-score', text: D.formatScore(sc[t]) }),
+          t === winner ? badge('crown') : null
+        ])
       )
     );
     const items = app.engine.recap().filter((r) => r.asked);
@@ -714,29 +995,31 @@
         const q = r.question;
         return el('li', { class: 'recap-item' }, [
           el('p', { class: 'recap-q', text: q.q }),
-          el('p', { class: 'recap-a' }, [el('span', { text: 'Answer: ' }), el('strong', { text: q.answer }), r.skipped ? el('span', { class: 'tag', text: ' skipped' }) : null]),
+          el('p', { class: 'recap-a' }, ['Answer: ', el('strong', { text: q.answer }), r.skipped ? el('span', { class: 'skipped', text: 'Skipped' }) : null]),
           q.fact ? el('p', { class: 'recap-fact', text: q.fact }) : null,
-          el(
-            'div',
-            { class: 'rulings' },
-            r.rulings.map((h) =>
-              el(
-                'button',
-                {
-                  type: 'button',
-                  class: `ruling-chip t${h.team} ${h.verdict}`,
-                  title: 'Tap to change this ruling',
-                  onclick: () => {
-                    const next = { correct: 'partial', partial: 'incorrect', incorrect: 'correct' }[h.verdict];
-                    app.engine.dispatch({ type: 'overrule', index: h.index, verdict: next });
-                    renderResults();
-                  }
-                },
-                [`${s.teams[h.team]}: “${h.transcript || '…'}” `, el('b', { text: `${ICON[h.verdict]} ${(h.points > 0 ? '+' : '') + D.formatScore(h.points)}` })]
+          r.rulings.length
+            ? el(
+                'div',
+                { class: 'rulings' },
+                r.rulings.map((h) =>
+                  el(
+                    'button',
+                    {
+                      type: 'button',
+                      class: `ruling-chip t${h.team} ${h.verdict}`,
+                      title: 'Tap to change this ruling',
+                      onclick: () => {
+                        const next = { correct: 'partial', partial: 'incorrect', incorrect: 'correct' }[h.verdict];
+                        app.engine.dispatch({ type: 'overrule', index: h.index, verdict: next });
+                        renderResults();
+                      }
+                    },
+                    [`${s.teams[h.team]}: “${h.transcript || '…'}”`, el('b', {}, [ico(VERDICT_ICON[h.verdict]), (h.points > 0 ? '+' : '') + D.formatScore(h.points)])]
+                  )
+                )
               )
-            )
-          ),
-          el('button', { type: 'button', class: 'link-btn small', text: 'Report', onclick: () => openReport({ question: q.q, answer: q.answer, source: q.source || '', line: (r.rulings[r.rulings.length - 1] || {}).line || '' }) })
+            : null,
+          el('button', { type: 'button', class: 'text-btn', text: 'Report this question', onclick: () => openReport({ question: q.q, answer: q.answer, source: q.source || '', line: (r.rulings[r.rulings.length - 1] || {}).line || '' }) })
         ]);
       })
     );
@@ -799,7 +1082,6 @@
         openPremium();
       }
     });
-    $('#preview-voice').addEventListener('click', previewVoice);
     $('#premium-btn').addEventListener('click', openPremium);
     $('#unlock-form').addEventListener('submit', unlock);
     $('#premium-forget').addEventListener('click', () => {
@@ -812,10 +1094,27 @@
     });
     $$('[data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
 
+    // The studio
+    $('#link-btn').addEventListener('click', openLink);
+    $('#link-retry').addEventListener('click', () => link.connect(true));
+    $('#server-form').addEventListener('submit', saveServer);
+    $('#server-reset').addEventListener('click', () => {
+      API.setServer('');
+      $('#server-input').value = shortServer(API.server());
+      $('#server-reset').hidden = true;
+      link.connect(true);
+    });
+    window.addEventListener('online', () => {
+      if (link.state.status !== 'online') link.connect();
+    });
+
     $('#loading-cancel').addEventListener('click', () => {
       app.loadToken++;
+      if (app.stopWaiting) app.stopWaiting();
       show('setup');
+      renderSetup();
     });
+    $('#loading-offline').addEventListener('click', playOffline);
 
     // Buzzers: pointerdown fires on first contact, before click, and once per finger.
     for (const half of $$('.half')) {
@@ -824,7 +1123,7 @@
         e.preventDefault();
         if (!app.engine) return;
         const v = app.engine.view();
-        if (v.phase === 'ready') return toast('Tap ▶ in the middle to start.');
+        if (v.phase === 'ready') return toast('Tap play in the middle to start.');
         dispatch({ type: 'buzz', team: Number(half.dataset.team) });
       });
       half.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -879,10 +1178,10 @@
     $('#report-form').addEventListener('submit', sendReport);
 
     // Results
-    $('#rematch').addEventListener('click', startGame);
+    $('#rematch').addEventListener('click', () => startGame());
     $('#to-setup').addEventListener('click', () => {
-      renderSetup();
       show('setup');
+      renderSetup();
     });
 
     // Leaving the app pauses the game; the Android back button opens the pause sheet.
@@ -891,6 +1190,7 @@
         dispatch({ type: 'pause' });
         openPause();
       } else if (!document.hidden && gameRunning()) keepAwake(true);
+      else if (!document.hidden && document.body.dataset.screen === 'setup' && link.state.status === 'offline' && !link.failedWithin(60000)) link.connect();
     });
     window.addEventListener('popstate', () => {
       if (document.body.dataset.screen === 'game' && gameRunning()) {
@@ -899,21 +1199,23 @@
         openPause();
       } else if (document.body.dataset.screen === 'game' || document.body.dataset.screen === 'results') {
         stopEverything();
-        renderSetup();
         show('setup');
+        renderSetup();
       }
     });
   }
 
-  async function init() {
-    app.settings = D.sanitizeSettings(load(SETTINGS_KEY, D.DEFAULT_SETTINGS), true).settings;
+  function init() {
+    app.settings = loadSettings();
+    app.premium = API.hasPass(); // checked with the server once it answers
+    if (!app.premium) app.settings = D.sanitizeSettings(app.settings, false).settings;
+    paintIcons(document);
     wire();
     show('setup');
+    renderLink();
     renderSetup();
-    app.cfg = await API.config();
-    app.premium = app.cfg ? await API.checkPass() : false;
-    if (!app.premium) app.settings = D.sanitizeSettings(app.settings, false).settings;
-    renderSetup();
+    centerHost();
+    link.connect();
   }
 
   init();

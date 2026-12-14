@@ -65,6 +65,8 @@
     unlock() {
       audio();
     },
+    /** The shared Web Audio context (the quizmaster's AI voice plays through it too). */
+    context: audio,
     play(name) {
       if (!enabled || !SOUNDS[name]) return;
       try {

@@ -6,7 +6,7 @@
  * plugins. This file is bundled by scripts/build-www.js and sets window.DWNative, which
  * js/voice.js and js/app.js use when it is there. In a plain browser it does nothing.
  */
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { TextToSpeech, QueueStrategy } from '@capacitor-community/text-to-speech';
 import { SpeechRecognition } from '@capacitor-community/speech-recognition';
 import { KeepAwake } from '@capacitor-community/keep-awake';
@@ -172,6 +172,13 @@ function createNative() {
     },
     vibrate(ms) {
       Haptics.vibrate({ duration: Math.max(20, Math.min(400, ms || 60)) }).catch(() => {});
+    },
+    /** Status and navigation bar icons: light ones on a dark screen (`dark`), dark ones on cream. */
+    barStyle(dark) {
+      if (!SystemBars) return;
+      Promise.resolve()
+        .then(() => SystemBars.setStyle({ style: dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light }))
+        .catch(() => {});
     }
   };
 }

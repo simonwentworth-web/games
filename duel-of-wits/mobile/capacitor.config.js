@@ -15,7 +15,7 @@ module.exports = {
   appId: 'com.duelofwits.app',
   appName: 'Duel of Wits',
   webDir: 'www',
-  backgroundColor: '#11132e',
+  backgroundColor: '#FFF6E9',
   server: {
     androidScheme: 'https',
     cleartext: testingOverHttp
@@ -25,7 +25,7 @@ module.exports = {
   },
   plugins: {
     SystemBars: {
-      style: 'DARK', // light icons on the game's dark blue
+      style: 'LIGHT', // dark icons on the cream setup screen; the game switches them as screens change
       insetsHandling: 'native',
       initialViewportFitValueHint: 'cover'
     }

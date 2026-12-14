@@ -4,8 +4,9 @@
  *   writeQuestions  one batch of questions for a plan of topic/difficulty slots
  *   checkQuestions  a second, fact-checking pass that rejects shaky questions
  *   judge           rules on a spoken answer and writes the quizmaster's reaction
- *   speech          the quizmaster's studio voice (streamed MP3)
  *   transcribe      AI hearing: turns a recorded answer into text
+ *
+ * The quizmasters' voices are in studio.js (OpenAI's Realtime API).
  *
  * Text calls use the Responses API with a strict JSON schema. Every model is configurable, and
  * `fetch` is injectable so the tests can run without a key or a network.
@@ -29,9 +30,10 @@ const QUESTION_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['topic', 'level', 'question', 'answer', 'accept', 'partial', 'fact'],
+        required: ['topic', 'level', 'lead', 'question', 'answer', 'accept', 'partial', 'fact'],
         properties: {
           topic: { type: 'string' },
+          lead: { type: 'string' },
           level: { type: 'integer' },
           question: { type: 'string' },
           answer: { type: 'string' },
@@ -108,7 +110,6 @@ function createAI(options) {
       baseUrl: 'https://api.openai.com/v1',
       questionModel: 'gpt-5.4-mini',
       judgeModel: 'gpt-6-luna',
-      ttsModel: 'gpt-4o-mini-tts',
       transcribeModel: 'gpt-transcribe',
       reasoningEffort: 'low',
       fetch: globalThis.fetch
@@ -164,12 +165,14 @@ function createAI(options) {
       '"accept": other ways of saying the full answer that deserve full credit (alternative names or spellings, the surname alone when that is unambiguous, digits for numbers, likely mishearings of unusual words). At most 6.',
       '"partial": answers that deserve half credit because they are right but incomplete or too vague ("whale" for "blue whale"). Often empty. Never list wrong answers.',
       '"fact": one short, surprising follow-up sentence about the answer, or "".',
+      '"lead": the quizmaster\'s spoken lead-in before the question, in character, at most 12 words (e.g. teasing the topic or the difficulty, or building suspense). It must not hint at the answer or contain the question itself. Vary them; about one in three can be "".',
       'Topics marked (custom) were typed in by the players. If any custom topic is unsuitable for these players or not something a quiz can fairly cover (harmful, hateful, sexual, or about a private person), set topic_ok to false, give a short reason in "refusal" and return no questions. Otherwise topic_ok is true and refusal is "".'
     ].join('\n');
   }
 
   async function writeQuestions({ settings, slots, spares, avoid, withIntro }) {
     const persona = D.getPersonality(settings.personality);
+    const voice = `Lead-ins are spoken by ${persona.style}. ${TONE[settings.audience] || TONE.family} Plain text, no emoji.`;
     const plan = slots.map((s, i) => `${i + 1}. ${s.topic.name}${s.topic.custom ? ' (custom)' : ` (${s.topic.hint})`}: level ${s.level} ${LEVEL_WORDS[s.level]}`);
     const spareTopics = Array.from(new Set(slots.map((s) => s.topic.name))).join(', ');
     const spareLevel = slots[slots.length - 1].level;
@@ -181,6 +184,7 @@ function createAI(options) {
       withIntro
         ? `"intro": the quizmaster's opening line, under 35 words, welcoming the teams "${settings.teams[0]}" and "${settings.teams[1]}" to Duel of Wits, spoken by ${persona.style}. ${TONE[settings.audience]} Plain text, no emoji.`
         : '"intro": "".',
+      voice,
       'Set each question\'s "level" to its planned level and "topic" to its topic name.'
     ]
       .filter(Boolean)
@@ -202,6 +206,7 @@ function createAI(options) {
           topic: clip(q.topic, 40),
           level: Math.min(4, Math.max(1, Math.round(Number(q.level)) || spareLevel)),
           q: clip(q.question, 300),
+          lead: clip(String(q.lead || '').replace(/[*_#"]/g, ''), 120),
           answer: clip(q.answer, 80),
           accept: list(q.accept, 8, 80),
           partial: list(q.partial, 6, 80),
@@ -277,22 +282,6 @@ function createAI(options) {
     return { verdict, line };
   }
 
-  // ---------- voice ----------
-
-  /** Returns the upstream fetch Response (MP3 stream). */
-  async function speech({ text, personality }) {
-    const persona = D.getPersonality(personality);
-    const body = { model: opts.ttsModel, voice: persona.studio.voice, input: text, response_format: 'mp3' };
-    if (!/^tts-1/.test(opts.ttsModel)) body.instructions = persona.studio.instructions;
-    const res = await opts.fetch(`${base}/audio/speech`, {
-      method: 'POST',
-      headers: Object.assign({ 'Content-Type': 'application/json' }, auth),
-      body: JSON.stringify(body)
-    });
-    if (!res.ok) throw new Error(`OpenAI speech responded ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    return res;
-  }
-
   async function transcribe({ audio, mime, question }) {
     const form = new FormData();
     const ext = /mp4|aac|m4a/.test(mime) ? 'm4a' : /ogg/.test(mime) ? 'ogg' : /wav/.test(mime) ? 'wav' : 'webm';
@@ -307,7 +296,7 @@ function createAI(options) {
     return clip(json.text, 300);
   }
 
-  return { writeQuestions, checkQuestions, judge, speech, transcribe, models: { question: opts.questionModel, judge: opts.judgeModel, tts: opts.ttsModel, transcribe: opts.transcribeModel } };
+  return { writeQuestions, checkQuestions, judge, transcribe, models: { question: opts.questionModel, judge: opts.judgeModel, transcribe: opts.transcribeModel } };
 }
 
 module.exports = { createAI, extractText, parseJson };

@@ -9,13 +9,34 @@
 
   const D = root.DWData;
   const PASS_KEY = 'duel.pass';
-  // The Android app sets DW_CONFIG.apiBase to the game server's address (js/config.js, written at
-  // build time). On the web the server serves the page, so the API is on the same origin.
-  const BASE = (() => {
-    const b = String((root.DW_CONFIG && root.DW_CONFIG.apiBase) || '').trim();
-    return b && !b.endsWith('/') ? b + '/' : b;
-  })();
-  const url = (path) => BASE + path;
+  const SERVER_KEY = 'duel.server';
+  const IS_APP = !!(root.DW_CONFIG && root.DW_CONFIG.app);
+
+  // Where the game server is. On the web the server serves the page, so the API is on the same
+  // origin. The Android app gets the address from the build (DW_CONFIG.apiBase), or from the
+  // player, who can type it in on the connection sheet.
+  function normalizeServer(raw) {
+    let text = String(raw || '').trim();
+    if (!text) return '';
+    if (!/^https?:\/\//i.test(text)) text = 'https://' + text;
+    try {
+      const u = new URL(text);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+      return u.origin + u.pathname.replace(/\/+$/, '') + '/';
+    } catch (_) {
+      return '';
+    }
+  }
+  const builtIn = normalizeServer(root.DW_CONFIG && root.DW_CONFIG.apiBase);
+  function base() {
+    if (!IS_APP) return '';
+    try {
+      return normalizeServer(localStorage.getItem(SERVER_KEY)) || builtIn;
+    } catch (_) {
+      return builtIn;
+    }
+  }
+  const url = (path) => base() + path;
 
   function withTimeout(ms) {
     const ctrl = new AbortController();
@@ -60,29 +81,67 @@
   }
 
   const api = {
-    /** Where the game server is, or '' when it is this page's own origin. */
-    base: BASE,
+    isApp: IS_APP,
+    /** The game server's address ('' on the web, where it's this page's own origin). */
+    server: base,
+    builtInServer: builtIn,
+    /** Save the server address typed on the connection sheet ('' goes back to the built-in one). */
+    setServer(raw) {
+      const clean = normalizeServer(raw);
+      if (raw && !clean) throw new Error('That doesn’t look like a web address.');
+      if (clean && clean !== builtIn) localStorage.setItem(SERVER_KEY, clean);
+      else localStorage.removeItem(SERVER_KEY);
+      return base();
+    },
+    normalizeServer,
 
-    /** Server capabilities, or null when there is no game server. */
-    async config() {
+    /**
+     * One call to the game server: { cfg } with its capabilities, or { error } — 'no-server'
+     * (none set up), 'timeout', 'network' (refused or unreachable), 'server-error' (5xx, as a
+     * host gives while the server wakes) or 'not-a-server' (something else lives there).
+     */
+    async probe(timeoutMs) {
+      if (IS_APP && !base()) return { error: 'no-server' };
+      const t = withTimeout(timeoutMs || 6000);
       try {
-        const cfg = await call('api/config', {}, 3000);
-        return cfg && typeof cfg.ai === 'boolean' ? cfg : null;
-      } catch (_) {
-        return null;
+        const res = await fetch(url('api/config'), { signal: t.signal, cache: 'no-store' });
+        if (res.status >= 500) return { error: 'server-error', status: res.status };
+        let cfg = null;
+        try {
+          cfg = await res.json();
+        } catch (_) {
+          /* not JSON */
+        }
+        if (!res.ok || !cfg || typeof cfg.ai !== 'boolean') return { error: 'not-a-server', status: res.status };
+        return { cfg };
+      } catch (err) {
+        return { error: err && err.name === 'AbortError' ? 'timeout' : 'network' };
+      } finally {
+        t.done();
       }
+    },
+
+    /** Server capabilities, or null when the game server can't be reached. */
+    async config(timeoutMs) {
+      const out = await api.probe(timeoutMs || 4000);
+      return out.cfg || null;
     },
 
     hasPass: () => !!pass(),
 
+    /** Whether this device's Premium pass is good. Removes a pass the server turns down. */
     async checkPass() {
       if (!pass()) return false;
       try {
         const out = await call('api/entitlement', { headers: headers() }, 4000);
         if (!out.premium) localStorage.removeItem(PASS_KEY);
         return !!out.premium;
-      } catch (_) {
-        return false; // can't check: treat as free for now, keep the pass
+      } catch (err) {
+        if (err && (err.status === 401 || err.status === 403)) {
+          localStorage.removeItem(PASS_KEY);
+          return false;
+        }
+        return true; // can't check now (offline): trust the pass this device was given
       }
     },
 
@@ -114,8 +173,13 @@
       return call('api/judge', { method: 'POST', headers: headers(true), body: JSON.stringify(body) }, 8000);
     },
 
-    ttsUrl(text, personality) {
-      return url(`api/tts?p=${encodeURIComponent(personality)}&text=${encodeURIComponent(text.slice(0, 400))}&pass=${encodeURIComponent(pass())}`);
+    /** A line of the quizmaster's AI voice. Questions (`question`) are checked word for word. */
+    ttsUrl(text, ticket, question) {
+      return url(`api/tts?t=${encodeURIComponent(ticket)}&text=${encodeURIComponent(text.slice(0, 400))}${question ? '&k=q' : ''}`);
+    },
+
+    sampleUrl(personality) {
+      return url(`api/tts?p=${encodeURIComponent(personality)}&sample=1`);
     },
 
     async transcribe(blob, question) {

@@ -47,7 +47,7 @@ test('settings are validated and premium choices are downgraded for free players
     handicapSec: 9
   };
   const free = D.sanitizeSettings(raw, false);
-  assert.deepEqual(free.settings.teams, ['The Owls', 'Blue Team']);
+  assert.deepEqual(free.settings.teams, ['The Owls', 'Teal Team']);
   assert.equal(free.settings.audience, 'family');
   assert.equal(free.settings.personality, 'max');
   assert.deepEqual(free.settings.topics, ['science']);
@@ -56,10 +56,10 @@ test('settings are validated and premium choices are downgraded for free players
   assert.equal(free.settings.count, 10);
   assert.equal(free.settings.answerSec, 7);
   assert.equal(free.settings.steals, true);
-  assert.equal(free.settings.voice, 'device');
+  assert.equal(free.settings.voice, 'studio', 'every player gets the AI voice');
   assert.equal(free.settings.hearing, 'device');
   assert.equal(free.settings.handicapTeam, -1);
-  assert.deepEqual(free.downgraded.sort(), ['AI hearing', 'custom topics', 'difficulty', 'head start', 'number of questions', 'quizmaster', 'studio voice', 'topics'].sort());
+  assert.deepEqual(free.downgraded.sort(), ['AI hearing', 'custom topics', 'difficulty', 'head start', 'number of questions', 'quizmaster', 'topics'].sort());
 
   const premium = D.sanitizeSettings(raw, true);
   assert.equal(premium.settings.personality, 'blaze');

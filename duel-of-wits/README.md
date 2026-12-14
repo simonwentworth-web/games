@@ -3,10 +3,14 @@
 One phone. Two teams. One AI quizmaster.
 
 Lay the phone flat between two players or teams. Each half of the screen is one team's buzzer;
-the half at the far end is turned round so that team can read it. The round gold button in the
-middle starts and pauses the game. A quizmaster with a personality you choose reads every
-question aloud. The first team to buzz answers out loud, and the quizmaster rules on the answer:
-full credit, half credit, or a point off.
+the half at the far end is turned round so that team can read it. The round yellow button in the
+middle starts and pauses the game. A quizmaster with a personality and a voice of its own reads
+every question aloud. The first team to buzz answers out loud, and the quizmaster rules on the
+answer: full credit, half credit, or a point off.
+
+It's **online first**: with the game server, the AI quizmasters write fresh questions, judge the
+answers and speak in their own AI voices. With no connection it still plays, **offline**: built-in
+questions, judged on the phone and read aloud by the phone's own voice.
 
 It runs two ways:
 
@@ -47,10 +51,18 @@ comment**, and **End game**. Leaving the app or pressing Android's back button p
 | 📣 | Roxy Rocket | Breathless sports commentator | Premium |
 | 🧁 | Granny Gumdrop | Sweet granny, secretly ruthless | Premium |
 
-Each quizmaster has a written personality (used when the AI writes the intro and reacts to an
-answer), a tuned pitch and speed for the phone's voice, a studio voice, and a set of in-character
-lines for when the AI isn't used. When the audience is **Kids** or **Family**, every quizmaster
-stays kind: Dame Frost teases gently instead of withering.
+Each quizmaster has:
+
+- a written personality, used when the AI writes the questions' lead-ins, the intro and the
+  reactions to answers;
+- an AI voice of its own, with an accent and a way of speaking (Professor Hoot is a gentle, posh
+  British owl; Captain Blaze a booming West Country pirate; Circuit a flat, deadpan robot);
+- a tuned pitch and speed for the phone's voice, used offline;
+- a set of in-character lines for when the AI isn't used.
+
+When the audience is **Kids** or **Family**, every quizmaster stays kind: Dame Frost teases gently
+instead of withering. The game tells players that the quizmasters and their voices are
+AI-generated, as OpenAI's usage policies require.
 
 ## Free and Premium
 
@@ -60,14 +72,15 @@ stays kind: Dame Frost teases gently instead of withering.
 | Topics | 6 core topics | All 16, plus up to 3 of your own |
 | Difficulty | Easy, Medium, Hard | Plus Brainbox and Ramp up (gets harder as it goes) |
 | Questions per game | Up to 10 | Up to 50 |
-| Quizmaster voice | The phone's voice | Studio AI voices, acted in character |
+| Quizmaster voice | Each quizmaster's AI voice (online) | Same |
 | Hearing answers | The phone's speech recognition | AI transcription (better with names and noise) |
 | Head start for kids | – | Lock one team's buzzer for 1–3 s at the start of each question |
 | AI questions and judging | Yes, when the server has a key | Yes |
 
 The limits are enforced on the server as well as in the app, from the same rules
 (`sanitizeSettings` in `js/data.js`), so a free player can't unlock features by editing the page.
-The paid features are the ones that cost the most to run: studio voices and AI hearing.
+Every player gets the AI voices, because the voices are what makes a quizmaster. Premium pays for
+the extras, including AI hearing, the other costly feature.
 
 **Unlocking in this prototype**: there's no payment yet. Set `PREMIUM_UNLOCK_CODE` on the server
 and testers can type that code in the Premium sheet. They get a signed pass that lasts a year.
@@ -75,7 +88,7 @@ Once Google Play Billing is added, a verified purchase will issue the same pass 
 
 ## Run it
 
-You need Node 20 or newer. There's no build step and nothing to install.
+You need Node 22 or newer. There's no build step and nothing to install.
 
 ```bash
 cd duel-of-wits
@@ -96,30 +109,75 @@ OPENAI_API_KEY=sk-... PREMIUM_UNLOCK_CODE=letmein npm start
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | none | Turns on AI questions, judging, studio voices and AI hearing |
+| `OPENAI_API_KEY` | none | Turns on AI questions, judging, the quizmasters' voices and AI hearing |
 | `OPENAI_QUESTION_MODEL` | `gpt-5.4-mini` | Writes and fact-checks the questions |
 | `OPENAI_JUDGE_MODEL` | `gpt-6-luna` | Rules on answers and writes the quizmaster's reaction (needs to be fast) |
-| `OPENAI_TTS_MODEL` | `gpt-4o-mini-tts` | Studio voices |
+| `OPENAI_VOICE_MODEL` | `gpt-realtime-2.1-mini` | The quizmasters' voices (Realtime API) |
 | `OPENAI_TRANSCRIBE_MODEL` | `gpt-transcribe` | AI hearing |
 | `OPENAI_REASONING_EFFORT` | `low` | Sent to the text models; set it empty to send none |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Any OpenAI-compatible endpoint |
 | `FACT_CHECK` | on | `off` skips the second fact-checking pass (faster, cheaper, riskier) |
-| `STUDIO_VOICE` | on | `off` hides studio voices |
+| `STUDIO_VOICE` | on | `off` turns the AI voices off (the phone's voice reads instead) |
 | `PREMIUM_UNLOCK_CODE` | none | Lets testers unlock Premium with this code |
 | `ENTITLEMENT_SECRET` | generated | Signs premium passes and questions; otherwise one is kept in `data/secret.key` |
 | `DATA_DIR` | `data/` | Where the secret and player reports are kept |
 | `CORS_ORIGINS` | the Android app | Comma-separated pages on other origins allowed to call the API; defaults to the app's `https://localhost` |
+| `TRUST_PROXY` | off | `1` behind a hosting service's proxy, so rate limits count each player, not the proxy |
 | `PORT` | `8080` | Port to listen on |
 
 The model defaults were OpenAI's current small models in December 2026; change them with the
 variables above if OpenAI retires them. If a model rejects the reasoning setting, the server
 retries without it.
 
-> **Studio voices need attention before launch.** OpenAI's documentation says its
-> `/v1/audio/speech` models (`gpt-4o-mini-tts`, `tts-1`, `tts-1-hd`) shut down on
-> **6 January 2027**, with the Realtime API as the replacement. Studio voices fall back to the
-> phone's voice whenever they fail, so the game keeps working, but before launch they should move
-> to the Realtime API or another voice provider. Only `speech()` in `ai.js` would change.
+When the server starts with a key, it says one test line in Max Velvet's voice and logs
+`Voice check: OK` or `Voice check FAILED (…)` with OpenAI's reason. Look for that line after a
+deploy.
+
+## How the voices work
+
+The quizmasters speak through OpenAI's Realtime API (`studio.js`), which replaced the
+`/v1/audio/speech` voices that shut down on 6 January 2027.
+
+- Each quizmaster has a different voice (Max is `cedar`, Professor Hoot `ballad`, Dame Frost
+  `sage`, Captain Blaze `ash`, Circuit `echo`, Roxy `marin`, Granny Gumdrop `coral`), and
+  directions for the accent and delivery.
+- The server streams the audio to the phone as it's spoken, so a line starts playing within a
+  moment. The next question is fetched while the current one is being answered.
+- **Questions are read word for word.** The Realtime models act out text rather than read it, so
+  the server checks the transcript of every question against the text. If it drifted, or slipped
+  in the answer, it tries once more, then gives up. The phone's own voice then reads the question.
+  Lead-ins, reactions and the intro are read in character without that check.
+- The voice only works for a game in progress: the server hands out a ticket with each set of
+  questions and caps the lines per ticket, so it can't be used as a free text-to-speech service.
+  Samples on the setup screen are a fixed line per quizmaster.
+- Anything that goes wrong (no connection, a slow reply, a failed check) falls back to the phone's
+  voice for that line, and the game carries on.
+
+**What it costs**: about $0.025 a minute of speech (December 2026 prices for
+`gpt-realtime-2.1-mini`). A 10-question game has roughly two to three minutes of speech, so about
+5 to 8 cents. Repeated lines are cached.
+
+## Put it online
+
+The app needs the game server on the internet, with HTTPS. Any Node 22 host works. These steps use
+Render, whose settings are already in [`render.yaml`](../render.yaml) at the top of the repository.
+
+1. Sign in to [Render](https://render.com) with GitHub, and allow it to see this repository.
+2. **New → Blueprint**, pick this repository and the branch to deploy. Render reads `render.yaml`.
+3. When asked, paste your **OpenAI API key** into `OPENAI_API_KEY`, and choose a
+   `PREMIUM_UNLOCK_CODE` for testers (or leave it empty). `ENTITLEMENT_SECRET` is made for you.
+4. Deploy. In the service's **Logs**, look for `Voice check: OK`.
+5. Copy the service's address (like `https://duel-of-wits.onrender.com`). In the app, tap the
+   connection label at the top of the setup screen and type it in. Or build it into the app
+   with `DUEL_SERVER_URL` (see [The Android app](#the-android-app)).
+
+The **free** plan sleeps after 15 minutes without players and takes up to a minute to wake. The
+app copes: it shows "Waking the quizmaster…" and waits, or you can play offline straight away.
+The **Starter** plan ($7 a month) never sleeps. Reports go to the server's log, as the free plan's
+disk is wiped on every restart.
+
+There's also a `Dockerfile` for hosts that run containers (Fly.io, Railway, Google Cloud Run…):
+set the same variables, and mount a volume at `/data` if you want reports kept on disk.
 
 ## How judging works
 
@@ -145,20 +203,25 @@ retries without it.
 - The OpenAI key stays on the server. The page never sees it.
 - Questions sent by the server are signed. `/api/judge` only rules on signed questions, so it
   can't be used as a free, general-purpose AI.
-- Every AI endpoint is rate-limited per player. Studio voices and AI hearing need a premium pass.
+- Every AI endpoint is rate-limited per player. The voices need a game ticket (see above); AI
+  hearing needs a premium pass.
 - Custom topics are checked by the question writer, which refuses anything unsuitable for the
   chosen audience. Every prompt carries the audience's tone rules.
 - Players can report any question or quizmaster line. Google Play requires apps that generate AI
-  content to offer this. Reports are added to `data/reports.jsonl`.
+  content to offer this. Reports are written to the server's log and added to
+  `data/reports.jsonl`.
 - Recent answers are remembered on the phone and sent with the next request, so games don't repeat.
 
 ## The Android app
 
 [`mobile/`](mobile/) packages this game as an Android app with Capacitor. Its build script copies
-the page, styles and scripts from this folder each time, so there's one copy of the game. In the
-app, the quizmaster speaks with Android's text-to-speech and answers are heard by Android's
-speech recogniser, through native plugins. Android's WebView can't do either through the web
-APIs.
+the page, styles and scripts from this folder each time, so there's one copy of the game. Online,
+the quizmasters speak in their AI voices, as on the web. Offline, the phone's own text-to-speech
+reads the questions, and answers are always heard by Android's speech recogniser, through native
+plugins (Android's WebView can't do either through the web APIs).
+
+The app looks for its game server at the address built into it, or the one typed into the
+connection sheet (tap the label at the top of the setup screen).
 
 ```bash
 cd mobile
@@ -166,7 +229,7 @@ npm install
 DUEL_SERVER_URL=https://your-server.example npm run apk
 ```
 
-Leave out `DUEL_SERVER_URL` for an app that plays offline with the built-in questions. See
+Leave out `DUEL_SERVER_URL` and players type the address in the app instead. See
 [mobile/README.md](mobile/README.md) for what you need installed, putting it on a phone, and
 releasing on Google Play.
 
@@ -177,7 +240,8 @@ releasing on Google Play.
   compare the two.
 - **Phase 2, Android app (done, in `mobile/`).** Next steps:
   - Try it on real phones, especially speech in a noisy room.
-  - Host the server on any Node host and build the app with its address.
+  - Put the server online (see [Put it online](#put-it-online)) and build the app with its
+    address.
   - Run the closed test Google Play requires of new personal developer accounts (currently 12
     testers for 14 days).
 - **Phase 3, Premium.** Add Google Play Billing, for example through RevenueCat's Capacitor
@@ -190,18 +254,23 @@ releasing on Google Play.
 ```
 index.html            all screens: setup, loading, game board, results, dialogs
 manifest.webmanifest  install-to-home-screen details
-css/styles.css        the game-show look; the board layout for a phone lying flat
-js/data.js            topics, difficulties, audiences, quizmasters and their lines, free/premium rules
+css/styles.css        the poster look (cream, indigo, berry and teal; Archivo); the board for a phone lying flat
+js/data.js            topics, difficulties, audiences, quizmasters (lines, voices), free/premium rules
+js/art.js             the quizmasters' portraits, topic stickers and icons, as SVG
 js/bank.js            148 built-in questions and how they're picked
 js/judge.js           cleaning up speech, matching answers, points
 js/engine.js          the game rules as a state machine (no timers or audio of its own)
-js/voice.js           speaking (phone or studio voice) and listening (phone or AI hearing)
+js/voice.js           speaking (AI voice, streamed, or the phone's) and listening (phone or AI hearing)
 js/sfx.js             buzzer and jingle sounds, made with Web Audio
 js/api.js             calls to the server, with offline fallbacks
+js/link.js            the line to the server: waits for a sleeping one to wake, else offline
 js/app.js             the screens, wiring the engine to the voice, the server and the board
 server.js             zero-dependency server: static files plus the API
-ai.js                 OpenAI calls: questions, fact-check, judge, voice, transcription
-entitlements.js       signed premium passes and question signatures
+ai.js                 OpenAI calls: questions, fact-check, judge, transcription
+studio.js             the quizmasters' voices, through the Realtime API, with the word-for-word check
+entitlements.js       signed premium passes, game tickets and question signatures
+Dockerfile            the server as a container
+../render.yaml        one-click hosting on Render
 assets/               logo, favicon, app icons, social preview image
 tests/                node:test suites
 mobile/               the Android app (Capacitor): build script, native bridge, Android project
@@ -213,7 +282,7 @@ mobile/               the Android app (Capacitor): build script, native bridge, 
 npm test
 ```
 
-There are 35 tests here, plus 9 for the Android app's native bridge (`cd mobile && npm test`).
+There are 46 tests here, plus 10 for the Android app's native bridge (`cd mobile && npm test`).
 They cover:
 
 - **The rules engine:** buzzing and lockout, steals, penalties, half credit, silence, pause and
@@ -222,7 +291,11 @@ They cover:
 - **The answer matcher.**
 - **The settings and premium rules.**
 - **The question bank:** every built-in question must accept its own answers.
-- **The server, against a fake OpenAI:** batching, the fact-check, signatures, premium gating,
-  fallbacks, rate limits, reports and calls from the app.
+- **The server, against a fake OpenAI and a fake Realtime API:** batching, the fact-check,
+  signatures, premium gating, fallbacks, rate limits, reports and calls from the app; a voice per
+  quizmaster, game tickets, the word-for-word check, and a broken voice set-up caught at start-up.
+- **The line to the server:** waiting for a sleeping server, giving up on a down one, a wrong
+  address, no internet, and playing offline instead.
 - **The native bridge, against stand-in plugins:** hearing an answer, listening through silence,
-  a recogniser that never answers, a blocked microphone, and a voice that fails or is cut off.
+  a recogniser that never answers, a blocked microphone, a voice that fails or is cut off, and the
+  status bar colours.

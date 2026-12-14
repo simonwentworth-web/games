@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createServer } = require('../server.js');
+const { startWsServer } = require('./helpers/ws-server.js');
 
 const quiet = { error() {}, warn() {}, log() {} };
 
@@ -15,7 +16,7 @@ async function withServer(options, fn) {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
-    await fn(base, dataDir);
+    await fn(base, dataDir, server);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -46,7 +47,7 @@ function fakeOpenAI(calls, behaviour = {}) {
       const questions = [];
       for (let i = 0; i < n + spare; i++) {
         const shaky = behaviour.shaky && i === 0;
-        questions.push({ topic: 'Science', level: 2, question: `Question ${calls.length}-${i}${shaky ? ' SHAKY' : ''}?`, answer: `Answer ${calls.length}-${i}`, accept: ['alt', 'wrong alt'], partial: [], fact: '' });
+        questions.push({ topic: 'Science', level: 2, lead: i % 2 ? 'Here comes a *tricky* one!' : '', question: `Question ${calls.length}-${i}${shaky ? ' SHAKY' : ''}?`, answer: `Answer ${calls.length}-${i}`, accept: ['alt', 'wrong alt'], partial: [], fact: '' });
       }
       return responsesReply({ topic_ok: true, refusal: '', intro: body.input.includes('"intro": ""') ? '' : 'Welcome, teams!', questions });
     }
@@ -125,6 +126,9 @@ test('AI questions: batched, fact-checked, signed, with an intro', async () => {
     // Shaky questions were dropped, wrong alternatives removed.
     assert.ok(out.questions.every((q) => !q.q.includes('SHAKY')));
     assert.ok(out.questions.every((q) => q.accept.join() === 'alt'));
+    // The quizmaster's in-character lead-ins come through, cleaned of markup.
+    assert.ok(out.questions.some((q) => q.lead === 'Here comes a tricky one!'));
+    assert.ok(out.ticket, 'a game ticket for the AI voice');
 
     const writes = calls.filter((c) => c.body && c.body.text.format.name === 'quiz_questions');
     const checks = calls.filter((c) => c.body && c.body.text.format.name === 'fact_check');
@@ -185,22 +189,117 @@ test('retries without a reasoning setting when the model rejects it', async () =
   });
 });
 
-test('studio voice and AI hearing need a premium pass', async () => {
+// A fake OpenAI Realtime API: reads back whatever it's given, as PCM, with a transcript. A line
+// containing "STRAY" gets the model chatting instead of reading, as a conversational model might.
+async function fakeRealtime(behaviour = {}) {
+  const sessions = [];
+  const srv = await startWsServer((conn, req) => {
+    const session = { url: req.url, auth: req.headers.authorization, events: [] };
+    sessions.push(session);
+    conn.onMessage = (msg) => {
+      session.events.push(msg);
+      if (behaviour.fail) return conn.send({ type: 'error', error: { message: 'Incorrect API key provided' } });
+      if (msg.type === 'session.update') {
+        session.voice = msg.session.audio.output.voice;
+        session.instructions = msg.session.instructions;
+        conn.send({ type: 'session.updated', session: msg.session });
+      }
+      if (msg.type === 'conversation.item.create') session.text = msg.item.content[0].text.split('\n').slice(1).join('\n');
+      if (msg.type === 'response.create') {
+        const said = session.text.includes('STRAY') ? session.text + ' Ooh, I know this one! The answer is Paris, of course, everybody knows that.' : session.text;
+        const pcm = Buffer.alloc(4800, 7); // 0.1 s of "audio"
+        for (let i = 0; i < 3; i++) conn.send({ type: 'response.output_audio.delta', delta: pcm.toString('base64') });
+        conn.send({ type: 'response.output_audio_transcript.done', transcript: said });
+        conn.send({ type: 'response.done', response: { status: 'completed' } });
+      }
+    };
+  });
+  return { sessions, baseUrl: srv.url + '/v1', close: () => (srv.server.closeAllConnections(), srv.close()) };
+}
+
+test('AI voices: game tickets, a distinct voice per quizmaster, streamed audio, questions read as written', async () => {
+  const rt = await fakeRealtime();
+  const calls = [];
+  try {
+    await withServer({ apiKey: 'sk-test', baseUrl: rt.baseUrl, fetch: fakeOpenAI(calls) }, async (base) => {
+      assert.equal((await (await fetch(`${base}/api/config`)).json()).studioVoice, true);
+      // No game, no voice: it isn't a free text-to-speech service.
+      assert.equal((await fetch(`${base}/api/tts?text=Hello`)).status, 403);
+      assert.equal((await fetch(`${base}/api/tts?t=forged.ticket&text=Hello`)).status, 403);
+
+      // Every player gets the AI voice with their game, not just premium ones.
+      const game = await (await post(`${base}/api/questions`, { settings: { count: 5, personality: 'hoot' } })).json();
+      assert.ok(game.ticket);
+      const line = (text, extra = '') => fetch(`${base}/api/tts?t=${encodeURIComponent(game.ticket)}&text=${encodeURIComponent(text)}${extra}`);
+
+      const res = await line('Hoo-hoo! Correct, Berry Team!', '&p=blaze');
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('x-audio-format'), 'pcm16le; rate=24000; channels=1');
+      assert.equal((await res.arrayBuffer()).byteLength, 3 * 4800);
+      const s1 = rt.sessions.at(-1);
+      assert.equal(s1.auth, 'Bearer sk-test');
+      assert.match(s1.url, /^\/v1\/realtime\?model=gpt-realtime-2\.1-mini$/);
+      assert.equal(s1.voice, 'ballad', "the game's quizmaster, not the one asked for");
+      assert.match(s1.instructions, /owl/);
+      assert.match(s1.instructions, /word for word/);
+      assert.equal(s1.text, 'Hoo-hoo! Correct, Berry Team!');
+
+      // The same line again (a prefetch, then the play) is made once.
+      const before = rt.sessions.length;
+      const [a, b] = await Promise.all([line('Question 2. What is the largest planet?', '&k=q'), line('Question 2. What is the largest planet?', '&k=q')]);
+      assert.deepEqual([a.status, b.status], [200, 200]);
+      assert.equal((await a.arrayBuffer()).byteLength, (await b.arrayBuffer()).byteLength);
+      assert.equal(rt.sessions.length, before + 1);
+      await (await line('Question 2. What is the largest planet?', '&k=q')).arrayBuffer();
+      assert.equal(rt.sessions.length, before + 1, 'cached');
+
+      // A question the voice won't read as written (it starts answering it) is never played.
+      const strayed = await line('Question 3. STRAY What is the capital of France?', '&k=q');
+      assert.equal(strayed.status, 502);
+      assert.equal(rt.sessions.length, before + 3, 'one retry, then the phone voice takes over');
+      // Outside questions a slip doesn't matter so much, so it streams straight away.
+      assert.equal((await line('STRAY Well played!')).status, 200);
+
+      // The setup screen's sample needs no game.
+      const sample = await fetch(`${base}/api/tts?p=frost&sample=1`);
+      assert.equal(sample.status, 200);
+      await sample.arrayBuffer();
+      assert.equal(rt.sessions.at(-1).voice, 'sage');
+      assert.match(rt.sessions.at(-1).text, /Berry Team/);
+    });
+  } finally {
+    await rt.close();
+  }
+});
+
+test('a broken voice set-up is caught at start-up and the phone voice is used', async () => {
+  const rt = await fakeRealtime({ fail: true });
+  const errors = [];
+  try {
+    await withServer({ apiKey: 'sk-bad', baseUrl: rt.baseUrl, fetch: fakeOpenAI([]), log: { error: (...a) => errors.push(a.join(' ')), log() {}, warn() {} } }, async (base, _dir, server) => {
+      assert.equal(await server.checkVoice({ retryMs: 0 }), 'failed');
+      assert.match(errors.join('\n'), /Voice check FAILED .*Incorrect API key/);
+      assert.equal((await (await fetch(`${base}/api/config`)).json()).studioVoice, false);
+      assert.equal((await fetch(`${base}/api/tts?p=max&sample=1`)).status, 404);
+    });
+  } finally {
+    await rt.close();
+  }
+});
+
+test('the AI voice model follows the voice list the Realtime API offers', () => {
+  const D = require('../js/data.js');
+  const REALTIME_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar'];
+  const voices = D.PERSONALITIES.map((p) => p.studio.voice);
+  for (const v of voices) assert.ok(REALTIME_VOICES.includes(v), v);
+  assert.equal(new Set(voices).size, voices.length, 'every quizmaster sounds different');
+});
+
+test('AI hearing needs a premium pass', async () => {
   const calls = [];
   await withServer({ apiKey: 'sk-test', fetch: fakeOpenAI(calls), unlockCode: 'code' }, async (base) => {
-    assert.equal((await fetch(`${base}/api/tts?text=Hello&p=blaze`)).status, 403);
     assert.equal((await post(`${base}/api/unlock`, { code: 'nope' })).status, 403);
     const { token } = await (await post(`${base}/api/unlock`, { code: 'code' })).json();
-
-    const audio = await fetch(`${base}/api/tts?text=${encodeURIComponent('Arr, correct!')}&p=blaze&pass=${encodeURIComponent(token)}`);
-    assert.equal(audio.status, 200);
-    assert.equal(audio.headers.get('content-type'), 'audio/mpeg');
-    assert.equal(Buffer.from(await audio.arrayBuffer()).toString(), 'ID3fake-mp3');
-    const tts = calls.find((c) => c.url.endsWith('/audio/speech'));
-    assert.equal(tts.body.voice, 'ash');
-    assert.equal(tts.body.model, 'gpt-4o-mini-tts');
-    assert.match(tts.body.instructions, /pirate/);
-
     assert.equal((await fetch(`${base}/api/transcribe`, { method: 'POST', headers: { 'Content-Type': 'audio/webm' }, body: Buffer.from('x') })).status, 403);
     const heard = await fetch(`${base}/api/transcribe?q=${encodeURIComponent('Capital of France?')}`, {
       method: 'POST',
@@ -212,6 +311,22 @@ test('studio voice and AI hearing need a premium pass', async () => {
     assert.equal(stt.form.get('model'), 'gpt-transcribe');
     assert.match(stt.form.get('prompt'), /Capital of France/);
     assert.equal((await fetch(`${base}/api/transcribe`, { method: 'POST', headers: { 'Content-Type': 'text/plain', 'X-Duel-Pass': token }, body: 'x' })).status, 415);
+  });
+});
+
+test('behind a hosting proxy, rate limits count each player, not the proxy', async () => {
+  const limits = { questions: 1, judge: 40, tts: 60, sample: 12, transcribe: 30, unlock: 5, report: 10 };
+  await withServer({ trustProxy: true, limits }, async (base) => {
+    const game = (ip) => post(`${base}/api/questions`, { settings: { count: 3 } }, { 'X-Forwarded-For': `${ip}, 10.0.0.1` });
+    assert.equal((await game('203.0.113.1')).status, 200);
+    assert.equal((await game('203.0.113.2')).status, 200);
+    assert.equal((await game('203.0.113.1')).status, 429);
+  });
+  await withServer({ limits }, async (base) => {
+    // Without trustProxy the header is ignored, so it can't be used to dodge the limit.
+    const game = (ip) => post(`${base}/api/questions`, { settings: { count: 3 } }, { 'X-Forwarded-For': ip });
+    assert.equal((await game('203.0.113.1')).status, 200);
+    assert.equal((await game('203.0.113.2')).status, 429);
   });
 });
 
@@ -227,7 +342,7 @@ test('passes are signed and expire', async () => {
 });
 
 test('reports are saved and rate-limited', async () => {
-  await withServer({ limits: { questions: 6, judge: 40, tts: 60, transcribe: 30, unlock: 5, report: 2 } }, async (base, dataDir) => {
+  await withServer({ limits: { questions: 6, judge: 40, tts: 60, sample: 12, transcribe: 30, unlock: 5, report: 2 } }, async (base, dataDir) => {
     const report = { reason: 'wrong-answer', note: 'The answer is wrong', question: 'Q?', answer: 'A', source: 'ai' };
     assert.equal((await post(`${base}/api/report`, report)).status, 200);
     assert.equal((await post(`${base}/api/report`, report)).status, 200);
@@ -239,7 +354,7 @@ test('reports are saved and rate-limited', async () => {
 });
 
 test('rate-limits new games', async () => {
-  await withServer({ limits: { questions: 1, judge: 40, tts: 60, transcribe: 30, unlock: 5, report: 10 } }, async (base) => {
+  await withServer({ limits: { questions: 1, judge: 40, tts: 60, sample: 12, transcribe: 30, unlock: 5, report: 10 } }, async (base) => {
     assert.equal((await post(`${base}/api/questions`, { settings: {} })).status, 200);
     assert.equal((await post(`${base}/api/questions`, { settings: {} })).status, 429);
   });

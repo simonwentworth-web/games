@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /*
- * Draws the Android launcher icons and splash screens from ../assets/logo.svg.
+ * Draws the Android launcher icons and splash screens from ../assets/logo.svg, and the web
+ * app's icons and link-preview picture (../assets/icon-*.png, og-image.png).
  * Run it again after changing the logo. It needs Playwright with Chromium:
  *   npm install --no-save playwright && npx playwright install chromium
  *   node scripts/make-icons.js
@@ -13,9 +14,10 @@ const { chromium } = require('playwright');
 
 const MOBILE = path.resolve(__dirname, '..');
 const RES = path.join(MOBILE, 'android', 'app', 'src', 'main', 'res');
-const NAVY = '#11132e';
+const PAPER = '#FFF6E9';
 const logo = fs.readFileSync(path.join(MOBILE, '..', 'assets', 'logo.svg'), 'utf8');
-const art = logo.replace(/<rect [^>]*\/>/, ''); // the logo without its dark tile
+const art = logo.replace(/<rect [^>]*\/>/, ''); // the logo without its cream tile
+const ASSETS = path.join(MOBILE, '..', 'assets');
 
 const DENSITIES = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 };
 const SPLASH = {
@@ -34,13 +36,33 @@ const SPLASH = {
 async function shot(page, w, h, body, file, transparent) {
   await page.setViewportSize({ width: w, height: h });
   await page.setContent(
-    `<!doctype html><style>html,body{margin:0;width:${w}px;height:${h}px;overflow:hidden;background:${transparent ? 'transparent' : NAVY};display:grid;place-items:center}svg{display:block}</style>${body}`
+    `<!doctype html><style>html,body{margin:0;width:${w}px;height:${h}px;overflow:hidden;background:${transparent ? 'transparent' : PAPER};display:grid;place-items:center}svg{display:block}</style>${body}`
   );
   fs.mkdirSync(path.dirname(file), { recursive: true });
   await page.screenshot({ path: file, omitBackground: !!transparent });
 }
 
 const sized = (svg, px) => svg.replace('<svg ', `<svg width="${px}" height="${px}" `);
+
+/** The link-preview picture: the title in the game's poster type, the logo and the quizmasters. */
+function ogPage() {
+  const A = require('../../js/art.js');
+  const D = require('../../js/data.js');
+  const font = fs.readFileSync(require.resolve('@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2')).toString('base64');
+  const hosts = D.PERSONALITIES.map((p) => `<span class="h" style="background:${A.persona(p.id).bg}">${A.portrait(p.id)}</span>`).join('');
+  return `<!doctype html><style>
+    @font-face { font-family: Archivo; src: url(data:font/woff2;base64,${font}) format('woff2'); font-weight: 100 900; font-stretch: 62% 125%; }
+    html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: ${PAPER}; font-family: Archivo; color: #1E1B4B; }
+    .t { position: absolute; left: 70px; top: 58px; margin: 0; font-weight: 900; font-stretch: 62%; font-size: 200px; line-height: .84; text-transform: uppercase; word-spacing: .12em; }
+    .t span { display: block; } .a { color: #C42A62; } .b { color: #0B7A6E; }
+    .s { position: absolute; left: 74px; top: 420px; margin: 0; font-size: 34px; font-weight: 700; }
+    .row { position: absolute; left: 70px; top: 500px; display: flex; gap: 14px; }
+    .h { width: 74px; height: 74px; border-radius: 50%; padding: 9px; box-sizing: border-box; box-shadow: inset 0 0 0 3px #1E1B4B; }
+    .h svg, .logo svg { display: block; width: 100%; height: 100%; }
+    .logo { position: absolute; right: 70px; top: 115px; width: 400px; height: 400px; }
+  </style><h1 class="t"><span class="a">Duel</span><span class="b">of wits</span></h1>
+  <p class="s">One phone. Two teams. One AI quizmaster.</p><div class="row">${hosts}</div><div class="logo">${art}</div>`;
+}
 
 (async () => {
   const browser = await chromium.launch();
@@ -55,7 +77,7 @@ const sized = (svg, px) => svg.replace('<svg ', `<svg width="${px}" height="${px
       page,
       legacy,
       legacy,
-      `<div style="width:${legacy}px;height:${legacy}px;border-radius:50%;background:${NAVY};display:grid;place-items:center">${sized(art, Math.round(legacy * 0.78))}</div>`,
+      `<div style="width:${legacy}px;height:${legacy}px;border-radius:50%;background:${PAPER};display:grid;place-items:center">${sized(art, Math.round(legacy * 0.78))}</div>`,
       path.join(dir, 'ic_launcher_round.png'),
       true
     );
@@ -67,6 +89,16 @@ const sized = (svg, px) => svg.replace('<svg ', `<svg width="${px}" height="${px
     await shot(page, w, h, sized(logo, Math.round(Math.min(w, h) * 0.32)), path.join(RES, `drawable-${name}`, 'splash.png'));
   }
   await shot(page, 480, 320, sized(logo, 104), path.join(RES, 'drawable', 'splash.png'));
+
+  // The web app: icons, a maskable icon (art inside the safe circle), and the link preview.
+  await shot(page, 192, 192, sized(logo, 192), path.join(ASSETS, 'icon-192.png'), true);
+  await shot(page, 512, 512, sized(logo, 512), path.join(ASSETS, 'icon-512.png'), true);
+  await shot(page, 512, 512, sized(art, 330), path.join(ASSETS, 'icon-maskable-512.png'));
+  await page.setViewportSize({ width: 1200, height: 630 });
+  await page.setContent(ogPage());
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: path.join(ASSETS, 'og-image.png') });
+
   await browser.close();
-  console.log('Icons and splash screens written to', path.relative(process.cwd(), RES));
+  console.log('Icons and splash screens written to', path.relative(process.cwd(), RES), 'and', path.relative(process.cwd(), ASSETS));
 })();

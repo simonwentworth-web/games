@@ -2,9 +2,9 @@
  * Duel of Wits — premium passes and question signatures (server only).
  *
  * A premium pass is a small signed token the server hands out after an unlock (today a test
- * code; in the Android app, a verified Google Play purchase). Questions the server sends out are
- * signed too, so the judge endpoint only rules on real quiz questions and can't be used as a
- * free general-purpose AI.
+ * code; later, a verified Google Play purchase). Questions the server sends out are signed too,
+ * so the judge endpoint only rules on real quiz questions and can't be used as a free
+ * general-purpose AI, and each game gets a ticket for the quizmaster's voice.
  */
 'use strict';
 
@@ -73,13 +73,35 @@ function createEntitlements(secret) {
     return !!q && typeof q.sig === 'string' && safeEqual(q.sig, signQuestion(q));
   }
 
+  /**
+   * A game ticket: handed out with a game's questions, it lets that game use the quizmaster's AI
+   * voice for a few hours, so the voice can't be used as a free text-to-speech service.
+   */
+  function issueTicket(data, hours = 4, now = Date.now()) {
+    const payload = b64url(JSON.stringify(Object.assign({}, data, { exp: now + hours * 3600000, g: crypto.randomBytes(6).toString('hex') })));
+    return `${payload}.${b64url(hmac('ticket:' + payload)).slice(0, 32)}`;
+  }
+
+  /** The ticket's data, or null if it is forged or expired. */
+  function checkTicket(token, now = Date.now()) {
+    if (typeof token !== 'string' || token.length > 400) return null;
+    const [payload, sig] = token.split('.');
+    if (!payload || !sig || !safeEqual(sig, b64url(hmac('ticket:' + payload)).slice(0, 32))) return null;
+    try {
+      const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+      return Number(data.exp) > now ? data : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /** Constant-time comparison for unlock codes. */
   function codeMatches(given, expected) {
     if (!expected || typeof given !== 'string') return false;
     return safeEqual(hmac('code:' + given.trim().toUpperCase()), hmac('code:' + String(expected).trim().toUpperCase()));
   }
 
-  return { issuePass, checkPass, signQuestion, checkQuestion, codeMatches };
+  return { issuePass, checkPass, signQuestion, checkQuestion, issueTicket, checkTicket, codeMatches };
 }
 
 module.exports = { createEntitlements, loadSecret };

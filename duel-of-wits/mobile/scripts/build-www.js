@@ -20,7 +20,6 @@ const esbuild = require('esbuild');
 const MOBILE = path.resolve(__dirname, '..');
 const GAME = path.resolve(MOBILE, '..');
 const OUT = path.join(MOBILE, 'www');
-const FONT_WEIGHTS = [500, 600, 700, 800];
 const FONT_SUBSETS = ['latin', 'latin-ext'];
 const SKIP_ASSETS = new Set(['og-image.png']); // only for link previews on the web
 
@@ -49,25 +48,26 @@ function copyDir(from, to, skip) {
 }
 
 function bundleFonts() {
-  // Take each weight's @font-face rules from the package, keep the Latin subsets, point them at
-  // our copies of the woff2 files.
-  const pkg = path.dirname(require.resolve('@fontsource/baloo-2/package.json'));
+  // Archivo, the variable version with both a width and a weight axis (the condensed headlines
+  // use the width axis). Keep the Latin subsets and point them at our copies of the woff2 files.
+  const pkg = path.dirname(require.resolve('@fontsource-variable/archivo/package.json'));
   const dir = path.join(OUT, 'fonts');
   fs.mkdirSync(dir, { recursive: true });
+  const rules = fs.readFileSync(path.join(pkg, 'wdth.css'), 'utf8').split('/*').slice(1);
   const css = [];
-  for (const weight of FONT_WEIGHTS) {
-    const rules = fs.readFileSync(path.join(pkg, `${weight}.css`), 'utf8').split('/*').slice(1);
-    for (const subset of FONT_SUBSETS) {
-      const file = `baloo-2-${subset}-${weight}-normal.woff2`;
-      const rule = rules.find((r) => r.startsWith(` baloo-2-${subset}-${weight}-normal `));
-      if (!rule) throw new Error(`No ${subset} ${weight} rule in @fontsource/baloo-2.`);
-      const body = rule.slice(rule.indexOf('@font-face')).replace(/src:[^;]*;/, `src: url(../fonts/${file}) format('woff2');`);
-      fs.copyFileSync(path.join(pkg, 'files', file), path.join(dir, file));
-      css.push(body.trim());
-    }
+  for (const subset of FONT_SUBSETS) {
+    const file = `archivo-${subset}-wdth-normal.woff2`;
+    const rule = rules.find((r) => r.startsWith(` archivo-${subset}-wdth-normal `));
+    if (!rule) throw new Error(`No ${subset} rule in @fontsource-variable/archivo/wdth.css.`);
+    const body = rule
+      .slice(rule.indexOf('@font-face'))
+      .replace(/font-family:[^;]*;/, "font-family: 'Archivo';")
+      .replace(/src:[^;]*;/, `src: url(../fonts/${file}) format('woff2-variations'), url(../fonts/${file}) format('woff2');`);
+    fs.copyFileSync(path.join(pkg, 'files', file), path.join(dir, file));
+    css.push(body.trim());
   }
-  fs.writeFileSync(path.join(OUT, 'css', 'fonts.css'), '/* Baloo 2, SIL Open Font License 1.1 (fonts/LICENSE-Baloo-2.txt) */\n' + css.join('\n') + '\n');
-  fs.copyFileSync(path.join(pkg, 'LICENSE'), path.join(dir, 'LICENSE-Baloo-2.txt'));
+  fs.writeFileSync(path.join(OUT, 'css', 'fonts.css'), '/* Archivo, SIL Open Font License 1.1 (fonts/LICENSE-Archivo.txt) */\n' + css.join('\n') + '\n');
+  fs.copyFileSync(path.join(pkg, 'LICENSE'), path.join(dir, 'LICENSE-Archivo.txt'));
 }
 
 function rewritePage(apiBase) {
