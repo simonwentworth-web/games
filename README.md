@@ -14,4 +14,4 @@ folder with its own README, and runs as a plain static site.
 
 | Project | What it is |
 | --- | --- |
-| [Charge Tether](charge-tether/) | An Android app (Kotlin) that keeps a phone on its charger at home: unplug it and after 5 minutes it chimes and locks until it's plugged back in or a PIN buys 5 more minutes. It pauses when the phone is more than 50 m from home. Unlike the games above, it's an Android project, not a static site. |
+| [Charge Tether](charge-tether/) | An Android app (Kotlin) that keeps a phone on its charger at home: unplug it and after 5 minutes it chimes and locks until it's plugged back in or a PIN buys 5 more minutes. Away from home the tether pauses, and chosen apps are locked until the phone is home on a charger or a 20-digit settings code is entered. Unlike the games above, it's an Android project, not a static site. |

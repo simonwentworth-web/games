@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
-import android.widget.Button
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
@@ -27,8 +26,8 @@ import kotlinx.coroutines.withContext
 class LockActivity : AppCompatActivity() {
 
     private lateinit var b: ActivityLockBinding
-    private lateinit var pins: PinStore
-    private val entered = StringBuilder()
+    private lateinit var pins: SecretStore
+    private lateinit var keypad: KeypadController
     private var sawLocked = false
     private var verifying = false
     private var leaving = false
@@ -44,18 +43,13 @@ class LockActivity : AppCompatActivity() {
         b = ActivityLockBinding.inflate(layoutInflater)
         setContentView(b.root)
         b.root.applySystemBarPadding()
-        pins = PinStore(this)
+        pins = SecretStore(this, Secret.PIN)
 
         // Back does nothing: plugging in or the PIN are the ways out.
         onBackPressedDispatcher.addCallback(this) { }
 
-        keys().forEachIndexed { digit, button -> if (digit <= 9) button.setOnClickListener { press(digit) } }
-        b.keyClear.setOnClickListener {
-            entered.clear()
-            updateDots()
-        }
-        b.keyOk.setOnClickListener { submit() }
-        updateDots()
+        keypad = KeypadController(b.keypad, Secret.PIN.maxLength, onChange = ::showEntered, onSubmit = ::submit)
+        showEntered("")
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -77,39 +71,25 @@ class LockActivity : AppCompatActivity() {
         pins.lockedForMs().takeIf { it > 0 }?.let { startLockout(it) }
     }
 
-    /** key0..key9, then clear and OK. */
-    private fun keys(): List<Button> = listOf(
-        b.key0, b.key1, b.key2, b.key3, b.key4, b.key5, b.key6, b.key7, b.key8, b.key9, b.keyClear, b.keyOk,
-    )
-
-    private fun press(digit: Int) {
-        if (entered.length >= PinHasher.MAX_LENGTH) return
-        entered.append(digit)
-        b.message.text = ""
-        updateDots()
-    }
-
-    private fun updateDots() {
+    private fun showEntered(entered: String) {
         b.dots.text = if (entered.isEmpty()) getString(R.string.lock_enter_pin) else "●".repeat(entered.length)
+        if (entered.isNotEmpty() && lockoutJob?.isActive != true) b.message.text = ""
     }
 
-    private fun submit() {
-        if (verifying || entered.isEmpty()) return
+    private fun submit(pin: String) {
+        if (verifying) return
         verifying = true
-        val pin = entered.toString()
-        entered.clear()
-        updateDots()
         lifecycleScope.launch {
             val result = withContext(Dispatchers.Default) { pins.verify(pin) }
             verifying = false
             when (result) {
-                PinStore.Result.Ok, PinStore.Result.NotSet -> {
+                SecretStore.Result.Ok, SecretStore.Result.NotSet -> {
                     TetherService.extend(this@LockActivity)
                     leave()
                 }
-                is PinStore.Result.Wrong ->
+                is SecretStore.Result.Wrong ->
                     b.message.text = resources.getQuantityString(R.plurals.pin_wrong, result.triesLeft, result.triesLeft)
-                is PinStore.Result.LockedOut -> startLockout(result.remainingMs)
+                is SecretStore.Result.LockedOut -> startLockout(result.remainingMs)
             }
         }
     }
@@ -139,15 +119,15 @@ class LockActivity : AppCompatActivity() {
     private fun startLockout(ms: Long) {
         lockoutJob?.cancel()
         lockoutJob = lifecycleScope.launch {
-            keys().forEach { it.isEnabled = false }
+            keypad.setEnabled(false)
             var left = ms
             while (left > 0) {
-                b.message.text = getString(R.string.pin_locked, PinDialogs.seconds(left))
+                b.message.text = getString(R.string.secret_locked, SecretDialogs.seconds(left))
                 delay(500)
                 left = pins.lockedForMs()
             }
             b.message.text = ""
-            keys().forEach { it.isEnabled = true }
+            keypad.setEnabled(true)
         }
     }
 

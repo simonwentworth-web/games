@@ -52,10 +52,26 @@ class HomeZoneTest {
     }
 
     @Test
-    fun `forceHome clears away`() {
-        val z = HomeZone(away = true)
-        z.forceHome()
-        assertFalse(z.away)
+    fun `home is only confirmed by a recent fix inside`() {
+        val z = zone()
+        // Not away, but never actually seen at home.
+        assertFalse(z.confirmedHome(nowMs = 0, maxAgeMs = 180_000))
+        z.onFix(20.0, 15.0, atMs = 1_000)
+        assertTrue(z.confirmedHome(nowMs = 181_000, maxAgeMs = 180_000))
+        assertFalse(z.confirmedHome(nowMs = 181_001, maxAgeMs = 180_000))
+        // Unsure fixes don't refresh it.
+        z.onFix(70.0, 30.0, atMs = 100_000)
+        assertFalse(z.confirmedHome(nowMs = 200_000, maxAgeMs = 180_000))
+    }
+
+    @Test
+    fun `leaving home clears the confirmation`() {
+        val z = zone()
+        z.onFix(10.0, 10.0, atMs = 0)
+        z.onFix(500.0, 10.0, atMs = 1_000)
+        z.onFix(500.0, 10.0, atMs = 2_000)
+        assertTrue(z.away)
+        assertFalse(z.confirmedHome(nowMs = 3_000, maxAgeMs = 180_000))
     }
 }
 

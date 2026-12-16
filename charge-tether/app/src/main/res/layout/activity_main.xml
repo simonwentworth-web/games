@@ -52,51 +52,51 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/armButton"
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/lockdownCard"
+            style="@style/Widget.Material3.CardView.Outlined"
             android:layout_width="match_parent"
-            android:layout_height="64dp"
-            android:layout_marginTop="16dp"
-            android:text="@string/arm"
-            android:textSize="18sp" />
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/lockdown_on_title"
+                    android:textAppearance="?attr/textAppearanceTitleMedium" />
+
+                <TextView
+                    android:id="@+id/lockdownDetail"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:textAppearance="?attr/textAppearanceBodyMedium" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/extendButton"
+            android:layout_width="match_parent"
+            android:layout_height="64dp"
+            android:layout_marginTop="16dp"
+            android:text="@string/extend"
+            android:textSize="18sp"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/settingsButton"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="match_parent"
             android:layout_height="56dp"
-            android:text="@string/extend"
-            android:visibility="gone" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
-            android:text="@string/setup"
-            android:textAppearance="?attr/textAppearanceTitleMedium" />
-
-        <include android:id="@+id/checkPin" layout="@layout/item_check" />
-        <include android:id="@+id/checkAdmin" layout="@layout/item_check" />
-        <include android:id="@+id/checkNotifications" layout="@layout/item_check" />
-        <include android:id="@+id/checkFullScreen" layout="@layout/item_check" />
-        <include android:id="@+id/checkBattery" layout="@layout/item_check" />
-        <include android:id="@+id/checkLocation" layout="@layout/item_check" />
-        <include android:id="@+id/checkHome" layout="@layout/item_check" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/pinButton"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/change_pin" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/chimeButton"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/test_chime" />
+            android:layout_marginTop="8dp"
+            android:text="@string/settings_button" />
 
         <TextView
             android:layout_width="wrap_content"

@@ -18,6 +18,7 @@ object Notifications {
     const val ID_MONITOR = 1
     private const val ID_LOCK = 2
     private const val ID_INFO = 3
+    private const val ID_LOCKDOWN = 4
 
     fun ensureChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -122,6 +123,25 @@ object Notifications {
 
     fun cancelInfo(context: Context) {
         NotificationManagerCompat.from(context).cancel(ID_INFO)
+    }
+
+    /** Lockdown has started. Stays until it ends (or is swiped away). */
+    @SuppressLint("MissingPermission") // checked via Permissions.hasNotifications
+    fun postLockdown(context: Context, blockerOn: Boolean) {
+        if (!Permissions.hasNotifications(context)) return
+        val text = context.getString(if (blockerOn) R.string.lockdown_notif_text else R.string.lockdown_notif_text_blocker_off)
+        val n = NotificationCompat.Builder(context, CHANNEL_INFO)
+            .setSmallIcon(R.drawable.ic_stat_plug)
+            .setContentTitle(context.getString(R.string.lockdown_notif_title))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(mainIntent(context))
+            .build()
+        NotificationManagerCompat.from(context).notify(ID_LOCKDOWN, n)
+    }
+
+    fun cancelLockdown(context: Context) {
+        NotificationManagerCompat.from(context).cancel(ID_LOCKDOWN)
     }
 
     private const val INFO_TIMEOUT_MS = 10 * 60_000L

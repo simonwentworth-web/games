@@ -30,6 +30,7 @@ class HomeZone(
     var away: Boolean = away
         private set
     private var outsideStreak = 0
+    private var lastInsideAt: Long? = null
 
     fun classify(distanceM: Double, accuracyM: Double): Fix = when {
         accuracyM > maxAccuracyM -> Fix.UNSURE
@@ -38,12 +39,13 @@ class HomeZone(
         else -> Fix.UNSURE
     }
 
-    /** Feeds one fix and returns the updated away state. */
-    fun onFix(distanceM: Double, accuracyM: Double): Boolean {
+    /** Feeds one fix, taken at [atMs] (monotonic clock), and returns the updated away state. */
+    fun onFix(distanceM: Double, accuracyM: Double, atMs: Long = 0L): Boolean {
         when (classify(distanceM, accuracyM)) {
             Fix.INSIDE -> {
                 away = false
                 outsideStreak = 0
+                lastInsideAt = atMs
             }
             Fix.OUTSIDE -> {
                 outsideStreak++
@@ -54,10 +56,13 @@ class HomeZone(
         return away
     }
 
-    /** Location is unavailable (permission revoked, location switched off): treat as home. */
-    fun forceHome() {
-        away = false
-        outsideStreak = 0
+    /**
+     * True if a fix inside the zone arrived within [maxAgeMs] of [nowMs]. Not being away isn't
+     * enough to end lockdown: the phone must have actually been seen at home recently.
+     */
+    fun confirmedHome(nowMs: Long, maxAgeMs: Long): Boolean {
+        val at = lastInsideAt ?: return false
+        return !away && nowMs - at <= maxAgeMs
     }
 
     companion object {

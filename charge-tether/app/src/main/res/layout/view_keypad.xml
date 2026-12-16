@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Number pad for the full-screen PIN and code screens, used instead of the soft keyboard
+     (which is unreliable over the lock screen). -->
+<GridLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:columnCount="3"
+    android:useDefaultMargins="true"
+    tools:ignore="HardcodedText">
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/key1"
+        style="@style/LockKey"
+        android:text="1" />
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/key2"
+        style="@style/LockKey"
+        android:text="2" />
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/key3"
+        style="@style/LockKey"
+        android:text="3" />
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/key4"
+        style="@style/LockKey"
+        android:text="4" />
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/key5"
+        style="@style/LockKey"
+        android:text="5" />
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/key6"
+        style="@style/LockKey"
+        android:text="6" />
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/key7"
+        style="@style/LockKey"
+        android:text="7" />
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/key8"
+        style="@style/LockKey"
+        android:text="8" />
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/key9"
+        style="@style/LockKey"
+        android:text="9" />
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/keyBack"
+        style="@style/LockKey"
+        android:contentDescription="@string/key_back_description"
+        android:text="@string/key_back" />
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/key0"
+        style="@style/LockKey"
+        android:text="0" />
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/keyOk"
+        style="@style/LockKey"
+        android:text="@string/key_ok" />
+</GridLayout>

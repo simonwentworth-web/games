@@ -1,21 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Charge Tether</string>
-    <string name="tagline">Keeps this phone on its charger. Unplug it and you have 5 minutes before it gently chimes and locks, unless you\'re away from home.</string>
+    <string name="tagline">Keeps this phone on its charger at home. Unplug it and you have 5 minutes before it gently chimes and locks. Away from home the tether pauses, but the apps you choose are locked.</string>
 
     <!-- Main screen -->
-    <string name="arm">Arm</string>
-    <string name="disarm">Turn off (PIN)</string>
     <string name="extend">5 more minutes (PIN)</string>
     <string name="extend_title">Enter PIN for 5 more minutes</string>
-    <string name="disarm_title">Enter PIN to turn the tether off</string>
-    <string name="setup">Setup</string>
-    <string name="change_pin">Set or change PIN</string>
-    <string name="test_chime">Play the chime</string>
+    <string name="settings_button">Settings (code)</string>
     <string name="main_footnote">Any charger counts: mains, USB or wireless. When the phone locks, plugging it in unlocks it straight away. The PIN gives 5 more minutes, and entering it again adds 5 more each time. Emergency calls are always available from the lock screen.</string>
 
     <string name="status_off">Off</string>
-    <string name="status_off_detail">Tap Arm to start the tether.</string>
+    <string name="status_off_detail">Open Settings to set up and arm the tether.</string>
     <string name="status_tethered">Tethered: plugged in</string>
     <string name="status_tethered_detail">If you unplug the phone, you\'ll have 5 minutes to plug it back in.</string>
     <string name="status_grace">Unplugged: locks in %1$s</string>
@@ -25,20 +20,55 @@
     <string name="status_away">Paused: away from home</string>
     <string name="status_away_detail">%1$s from home. The tether starts again when the phone comes back within 50 m.</string>
     <string name="status_away_detail_nodistance">The tether starts again when the phone comes back within 50 m of home.</string>
-    <string name="status_location_unavailable">Location is unavailable, so leaving home won\'t pause the tether.</string>
+    <string name="status_location_unavailable">Location is unavailable, so leaving home won\'t pause the tether, and lockdown can\'t end by itself.</string>
     <string name="distance_m">%1$d m</string>
     <string name="distance_km">%1$.1f km</string>
+
+    <string name="lockdown_on_title">Lockdown on</string>
+    <string name="lockdown_detail">Locked apps need the settings code until the phone is back home and on a charger.</string>
+    <string name="lockdown_detail_no_home">Locked apps need the settings code until the phone is on a charger.</string>
+    <string name="lockdown_blocker_off">App blocking is switched off in Accessibility settings, so apps aren\'t actually locked.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_status_on">The tether is on.</string>
+    <string name="settings_status_off">The tether is off. Finish the required items below, then tap Arm.</string>
+    <string name="settings_timed_out">Settings locked again. Enter the settings code to go back in.</string>
+    <string name="settings_footnote">While settings are open, apps aren\'t blocked, so Android\'s own settings can be opened from here. Keep the settings code somewhere safe: without it, the only way back in is to remove the app\'s device admin and uninstall it.</string>
+    <string name="arm">Arm</string>
+    <string name="disarm">Turn off</string>
+    <string name="disarm_confirm_title">Turn the tether off?</string>
+    <string name="disarm_confirm_message">The phone won\'t lock when it\'s unplugged, and lockdown ends.</string>
+    <string name="setup">Setup</string>
+    <string name="more_section">More</string>
+    <string name="change_pin">Set or change PIN</string>
+    <string name="change_code">Change settings code</string>
+    <string name="test_chime">Play the chime</string>
+
+    <string name="lockdown_section">Lockdown</string>
+    <string name="lockdown_explainer">Lockdown locks the apps you choose. It starts when the phone leaves home, or when time runs out again after the PIN has been used. It ends by itself when the phone is home and on a charger (wired or wireless). The settings code also ends it.</string>
+    <string name="lockdown_status_on">Lockdown is on now.</string>
+    <string name="lockdown_status_off">Lockdown is off.</string>
+    <string name="choose_apps_none">Choose apps to lock</string>
+    <plurals name="choose_apps">
+        <item quantity="one">Lockdown apps: %1$d chosen</item>
+        <item quantity="other">Lockdown apps: %1$d chosen</item>
+    </plurals>
+    <string name="end_lockdown">End lockdown now</string>
+    <string name="lockdown_ended">Lockdown ended.</string>
 
     <string name="grant">Grant</string>
     <string name="set">Set</string>
     <string name="enable">Enable</string>
     <string name="allow">Allow</string>
+    <string name="turn_on">Turn on</string>
     <string name="save">Save</string>
+    <string name="back">Back</string>
     <string name="set_here">Set here</string>
 
     <string name="check_pin">PIN</string>
     <string name="check_pin_ok">Set</string>
-    <string name="check_pin_detail">Gives 5 more minutes, and turns the tether off</string>
+    <string name="check_pin_detail">Gives 5 more minutes when the phone is counting down or locked</string>
     <string name="check_admin">Screen lock (device admin)</string>
     <string name="check_admin_ok">Enabled</string>
     <string name="check_admin_detail">Lets the app lock the phone when time runs out</string>
@@ -48,17 +78,26 @@
     <string name="check_fullscreen">Full-screen alerts</string>
     <string name="check_fullscreen_ok">Allowed</string>
     <string name="check_fullscreen_detail">Puts the PIN pad over the lock screen</string>
+    <string name="check_blocker">App blocker (Accessibility)</string>
+    <string name="check_blocker_ok">On</string>
+    <string name="check_blocker_needed">Needed to lock the chosen apps during lockdown</string>
+    <string name="check_blocker_detail">Only needed if you choose apps to lock</string>
     <string name="check_battery">Unrestricted battery</string>
     <string name="check_battery_ok">Allowed</string>
     <string name="check_battery_detail">Recommended: stops the phone from killing the tether</string>
     <string name="check_location">Location: allow all the time</string>
     <string name="check_location_ok">Allowed</string>
-    <string name="check_location_detail">Optional: pauses the tether when the phone is more than 50 m from home</string>
+    <string name="check_location_detail">Needed if home is set: pauses the tether, and starts lockdown, when the phone is more than 50 m from home</string>
     <string name="check_location_need_always">Choose \"Allow all the time\" so the phone can tell when it leaves home</string>
     <string name="check_home">Home</string>
-    <string name="check_home_ok" tools:ignore="PluralsCandidate">Set (to within %1$d m). Paused beyond %2$d m.</string>
-    <string name="check_home_detail">Optional: stand at home and tap Set here</string>
+    <string name="check_home_ok" tools:ignore="PluralsCandidate">Set (to within %1$d m). Away beyond %2$d m.</string>
+    <string name="check_home_detail">Optional: stand at home and tap Set here. Without it, lockdown starts only when time runs out after the PIN, and ends on any charger.</string>
     <string name="location_always_hint">On the next screen, choose \"Allow all the time\".</string>
+
+    <string name="blocker_dialog_title">Turn on the app blocker</string>
+    <string name="blocker_dialog_message">In Accessibility settings, turn on \"Charge Tether app blocker\". It may be under \"Downloaded apps\" or \"Installed apps\".\n\nIf Android says it\'s a restricted setting, open App info first, tap ⋮ in the top corner, choose \"Allow restricted settings\", and try again.\n\nThe blocker only notices which app is opened. It doesn\'t read the screen or what you type.</string>
+    <string name="blocker_open_accessibility">Accessibility</string>
+    <string name="blocker_open_app_info">App info</string>
 
     <string name="home_disarm_first">Turn the tether off before changing home.</string>
     <string name="home_finding">Finding…</string>
@@ -66,6 +105,12 @@
     <string name="home_failed">Couldn\'t get a location. Check location is on, and try near a window.</string>
     <string name="home_set">Home set, accurate to %1$d m.</string>
     <string name="home_set_rough">Home set, but only accurate to %1$d m. For a better fix, try again near a window or outside.</string>
+
+    <!-- Lockdown apps -->
+    <string name="picker_title">Lockdown apps</string>
+    <string name="picker_hint">These apps are locked during lockdown. The phone app is never locked, so calls (including emergency calls) always work. Tip: include Android\'s Settings, so lockdown can\'t be switched off from there.</string>
+    <string name="picker_search">Search apps</string>
+    <string name="picker_loading">Loading apps…</string>
 
     <!-- PIN -->
     <string name="pin_hint">PIN</string>
@@ -81,15 +126,52 @@
         <item quantity="one">Wrong PIN. %1$d try left before a short wait.</item>
         <item quantity="other">Wrong PIN. %1$d tries left before a short wait.</item>
     </plurals>
-    <string name="pin_locked">Too many wrong PINs. Try again in %1$d s.</string>
+    <string name="secret_locked">Too many wrong tries. Try again in %1$d s.</string>
+
+    <!-- Settings code -->
+    <string name="code_hint">Settings code</string>
+    <string name="code_enter_title">Enter the settings code</string>
+    <string name="code_current_title">Enter the current settings code</string>
+    <string name="code_first_pin_title">Enter the PIN to set up a settings code</string>
+    <string name="code_new_title">Your settings code</string>
+    <string name="code_new_message">Write this code down and keep it somewhere safe. It opens settings, and unlocks apps during lockdown. If it\'s lost, the only way back in is to remove Charge Tether\'s device admin and uninstall it.</string>
+    <string name="code_written_down">I\'ve written it down</string>
+    <string name="code_choose_own">Choose my own</string>
+    <string name="code_confirm_title">Check the code</string>
+    <string name="code_confirm_message">Type the code from what you wrote down, to check it\'s right.</string>
+    <string name="code_confirm_hint">Settings code</string>
+    <string name="code_confirm_mismatch">That doesn\'t match. Check what you wrote down.</string>
+    <string name="code_own_title">Choose a settings code</string>
+    <string name="code_own_message" tools:ignore="PluralsCandidate">Exactly %1$d digits.</string>
+    <string name="code_new_hint">New settings code</string>
+    <string name="code_repeat_hint">Repeat it</string>
+    <string name="code_invalid" tools:ignore="PluralsCandidate">The settings code must be exactly %1$d digits.</string>
+    <string name="code_mismatch">The codes don\'t match.</string>
+    <string name="code_saved">Settings code saved.</string>
+    <plurals name="code_wrong">
+        <item quantity="one">Wrong code. %1$d try left before a short wait.</item>
+        <item quantity="other">Wrong code. %1$d tries left before a short wait.</item>
+    </plurals>
 
     <!-- Lock screen -->
     <string name="lock_title">Time to plug in</string>
     <string name="lock_subtitle">Plug the phone into its charger to unlock it, or enter the PIN for 5 more minutes.</string>
     <string name="lock_notif_text">Plug in to unlock, or enter the PIN for 5 more minutes.</string>
     <string name="lock_enter_pin">Enter PIN</string>
-    <string name="key_clear">C</string>
+    <string name="key_back">⌫</string>
+    <string name="key_back_description">Delete (hold to clear)</string>
     <string name="key_ok">OK</string>
+
+    <!-- App locked screen -->
+    <string name="block_title">%1$s is locked</string>
+    <string name="block_this_app">This app</string>
+    <string name="block_subtitle">Lockdown is on. Enter the settings code to unlock apps, or bring the phone home and put it on its charger.</string>
+    <string name="block_enter_code">Enter the settings code</string>
+    <string name="block_close">Go to the home screen</string>
+
+    <!-- App blocker (Accessibility service) -->
+    <string name="blocker_service_label">Charge Tether app blocker</string>
+    <string name="blocker_service_description">Locks the apps you chose during Charge Tether\'s lockdown. It only notices which app comes to the front. It doesn\'t read what\'s on screen or what you type.</string>
 
     <!-- Notifications -->
     <string name="channel_monitor">Tether status</string>
@@ -100,10 +182,14 @@
     <string name="notif_grace">Unplugged: plug in before it locks</string>
     <string name="notif_locked">Locked: plug in or enter the PIN</string>
     <string name="notif_away">Paused: away from home</string>
+    <string name="notif_with_lockdown">%1$s · apps locked</string>
     <string name="warn_title">1 minute left</string>
     <string name="warn_text">Plug the phone in to keep using it, or enter the PIN in the app for 5 more minutes.</string>
     <string name="notif_stopped_title">Charge Tether stopped</string>
-    <string name="notif_stopped_text">The tether couldn\'t start. Open the app and tap Arm.</string>
+    <string name="notif_stopped_text">The tether couldn\'t start. Open the app and go to Settings.</string>
+    <string name="lockdown_notif_title">Lockdown on</string>
+    <string name="lockdown_notif_text">The chosen apps are locked until the phone is home and on its charger, or the settings code is entered.</string>
+    <string name="lockdown_notif_text_blocker_off">Lockdown has started, but app blocking is switched off in Accessibility settings, so no apps are locked.</string>
 
     <!-- Device admin -->
     <string name="admin_explanation">Charge Tether uses this only to lock the screen when the grace period runs out. It can\'t read your data or wipe the phone.</string>
