@@ -3,7 +3,7 @@
 FROM node:22-slim
 ENV NODE_ENV=production PORT=8080 DATA_DIR=/data
 WORKDIR /app
-COPY package.json server.js ai.js studio.js entitlements.js index.html manifest.webmanifest ./
+COPY package.json server.js ai.js studio.js entitlements.js accounts.js index.html manifest.webmanifest ./
 COPY js ./js
 COPY css ./css
 COPY assets ./assets

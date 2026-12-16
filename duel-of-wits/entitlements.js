@@ -1,8 +1,9 @@
 /*
  * Duel of Wits — premium passes and question signatures (server only).
  *
- * A premium pass is a small signed token the server hands out after an unlock (today a test
- * code; later, a verified Google Play purchase). Questions the server sends out are signed too,
+ * A premium pass is a small signed token the server hands out when Premium is unlocked: by the
+ * admin signing in, by an account code the admin handed out (accounts.js), by a tester's unlock
+ * code, and later by a verified Google Play purchase. Questions the server sends out are signed too,
  * so the judge endpoint only rules on real quiz questions and can't be used as a free
  * general-purpose AI, and each game gets a ticket for the quizmaster's voice.
  *
@@ -45,21 +46,26 @@ function createEntitlements(secret) {
     return x.length === y.length && crypto.timingSafeEqual(x, y);
   }
 
-  function issuePass(days = 365, now = Date.now()) {
-    const payload = b64url(JSON.stringify({ tier: 'premium', exp: now + days * 86400000, n: crypto.randomBytes(6).toString('hex') }));
+  /**
+   * A Premium pass. `extra` says whose it is: { a, nm, x } for an account (its id, name and end
+   * date), { adm: 1, k } for the admin, nothing for an unlock code.
+   */
+  function issuePass(days = 365, now = Date.now(), extra) {
     const expires = now + days * 86400000;
+    const payload = b64url(JSON.stringify(Object.assign({ tier: 'premium', exp: expires, n: crypto.randomBytes(6).toString('hex') }, extra)));
     return { token: `${payload}.${b64url(hmac('pass:' + payload))}`, expires };
   }
 
+  /** The pass's contents if it is genuine and current, otherwise null. */
   function checkPass(token, now = Date.now()) {
-    if (typeof token !== 'string' || token.length > 400) return false;
+    if (typeof token !== 'string' || token.length > 600) return null;
     const [payload, sig] = token.split('.');
-    if (!payload || !sig || !safeEqual(sig, b64url(hmac('pass:' + payload)))) return false;
+    if (!payload || !sig || !safeEqual(sig, b64url(hmac('pass:' + payload)))) return null;
     try {
       const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-      return data.tier === 'premium' && Number(data.exp) > now;
+      return data.tier === 'premium' && Number(data.exp) > now ? data : null;
     } catch (_) {
-      return false;
+      return null;
     }
   }
 
@@ -75,20 +81,16 @@ function createEntitlements(secret) {
     return !!q && typeof q.sig === 'string' && safeEqual(q.sig, signQuestion(q));
   }
 
-  /**
-   * A game ticket: handed out with a game's questions, it lets that game use the quizmaster's AI
-   * voice for a few hours, so the voice can't be used as a free text-to-speech service.
-   */
-  function issueTicket(data, hours = 4, now = Date.now()) {
-    const payload = b64url(JSON.stringify(Object.assign({}, data, { exp: now + hours * 3600000, g: crypto.randomBytes(6).toString('hex') })));
-    return `${payload}.${b64url(hmac('ticket:' + payload)).slice(0, 32)}`;
+  /** A short-lived signed token of some kind ('ticket', 'admin'): its data, or null if forged or expired. */
+  function issueToken(kind, data, ms, now = Date.now()) {
+    const payload = b64url(JSON.stringify(Object.assign({}, data, { exp: now + ms, g: crypto.randomBytes(6).toString('hex') })));
+    return `${payload}.${b64url(hmac(kind + ':' + payload)).slice(0, 32)}`;
   }
 
-  /** The ticket's data, or null if it is forged or expired. */
-  function checkTicket(token, now = Date.now()) {
+  function checkToken(kind, token, now = Date.now()) {
     if (typeof token !== 'string' || token.length > 400) return null;
     const [payload, sig] = token.split('.');
-    if (!payload || !sig || !safeEqual(sig, b64url(hmac('ticket:' + payload)).slice(0, 32))) return null;
+    if (!payload || !sig || !safeEqual(sig, b64url(hmac(kind + ':' + payload)).slice(0, 32))) return null;
     try {
       const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
       return Number(data.exp) > now ? data : null;
@@ -97,13 +99,34 @@ function createEntitlements(secret) {
     }
   }
 
+  /**
+   * A game ticket: handed out with a game's questions, it lets that game use the quizmaster's AI
+   * voice for a few hours, so the voice can't be used as a free text-to-speech service.
+   */
+  const issueTicket = (data, hours = 4, now = Date.now()) => issueToken('ticket', data, hours * 3600000, now);
+  /** The ticket's data, or null if it is forged or expired. */
+  const checkTicket = (token, now = Date.now()) => checkToken('ticket', token, now);
+
+  /**
+   * A short fingerprint of a secret value (the admin password), so passes and sessions can be tied
+   * to it: change the password and they all stop working. It can't be turned back into the password
+   * without the server's secret.
+   */
+  const fingerprint = (label, text) => b64url(hmac('fp:' + label + ':' + text)).slice(0, 12);
+
+  /** Constant-time comparison of a typed secret, exactly as typed (the admin password). */
+  function secretMatches(given, expected) {
+    if (!expected || typeof given !== 'string') return false;
+    return safeEqual(hmac('secret:' + given), hmac('secret:' + String(expected)));
+  }
+
   /** Constant-time comparison for unlock codes. */
   function codeMatches(given, expected) {
     if (!expected || typeof given !== 'string') return false;
     return safeEqual(hmac('code:' + given.trim().toUpperCase()), hmac('code:' + String(expected).trim().toUpperCase()));
   }
 
-  return { issuePass, checkPass, signQuestion, checkQuestion, issueTicket, checkTicket, codeMatches };
+  return { issuePass, checkPass, signQuestion, checkQuestion, issueTicket, checkTicket, issueToken, checkToken, fingerprint, secretMatches, codeMatches };
 }
 
 /**

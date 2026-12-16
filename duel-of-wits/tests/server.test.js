@@ -72,7 +72,7 @@ test('serves the app and only public files', async () => {
     assert.match(await page.text(), /Duel of Wits/);
     assert.match((await fetch(`${base}/js/engine.js`)).headers.get('content-type'), /javascript/);
     assert.match((await fetch(`${base}/manifest.webmanifest`)).headers.get('content-type'), /manifest/);
-    for (const p of ['/server.js', '/ai.js', '/entitlements.js', '/package.json', '/tests/server.test.js', '/js/../server.js', '/%2e%2e/%2e%2e/etc/passwd', '/.git/config', '/data/secret.key']) {
+    for (const p of ['/server.js', '/ai.js', '/entitlements.js', '/accounts.js', '/data/accounts.json', '/package.json', '/tests/server.test.js', '/js/../server.js', '/%2e%2e/%2e%2e/etc/passwd', '/.git/config', '/data/secret.key']) {
       assert.equal((await fetch(base + p)).status, 404, p);
     }
   });
@@ -80,7 +80,7 @@ test('serves the app and only public files', async () => {
 
 test('without a key: built-in questions, no AI endpoints', async () => {
   await withServer({}, async (base) => {
-    assert.deepEqual(await (await fetch(`${base}/api/config`)).json(), { ai: false, studioVoice: false, aiHearing: false, unlock: false, models: null });
+    assert.deepEqual(await (await fetch(`${base}/api/config`)).json(), { ai: false, studioVoice: false, aiHearing: false, unlock: false, admin: false, models: null });
     const res = await post(`${base}/api/questions`, { settings: { count: 8, topics: ['science', 'history'], personality: 'frost', difficulty: 'expert' } });
     assert.equal(res.status, 200);
     const out = await res.json();
@@ -116,7 +116,7 @@ test('AI questions: batched, fact-checked, signed, with an intro', async () => {
     const { token } = await (await post(`${base}/api/unlock`, { code: 'LETMEIN' })).json();
     assert.ok(token);
     const pass = { 'X-Duel-Pass': token };
-    assert.deepEqual(await (await fetch(`${base}/api/entitlement`, { headers: pass })).json(), { premium: true });
+    assert.deepEqual(await (await fetch(`${base}/api/entitlement`, { headers: pass })).json(), { premium: true, kind: 'code' });
 
     const res = await post(`${base}/api/questions`, { settings: { count: 15, topics: ['science', 'music'], custom: ['dinosaurs'], difficulty: 'ramp' }, avoid: ['Paris'] }, pass);
     const out = await res.json();
@@ -379,11 +379,154 @@ test('passes are signed and expire', async () => {
   const { createEntitlements } = require('../entitlements.js');
   const e = createEntitlements('s'.repeat(40));
   const { token } = e.issuePass(1, 0);
-  assert.equal(e.checkPass(token, 1000), true);
-  assert.equal(e.checkPass(token, 2 * 86400000), false);
-  assert.equal(e.checkPass(token.slice(0, -2) + 'xx', 1000), false);
-  assert.equal(createEntitlements('t'.repeat(40)).checkPass(token, 1000), false);
-  assert.equal(e.checkPass('garbage', 1000), false);
+  assert.equal(e.checkPass(token, 1000).tier, 'premium');
+  assert.equal(e.checkPass(token, 2 * 86400000), null);
+  assert.equal(e.checkPass(token.slice(0, -2) + 'xx', 1000), null);
+  assert.equal(createEntitlements('t'.repeat(40)).checkPass(token, 1000), null);
+  assert.equal(e.checkPass('garbage', 1000), null);
+  // An account's pass carries whose it is, signed so it can't be changed.
+  const acct = e.issuePass(365, 0, { a: 'ABC123', nm: 'Sam', x: 0 }).token;
+  assert.deepEqual([e.checkPass(acct, 1000).a, e.checkPass(acct, 1000).nm], ['ABC123', 'Sam']);
+  const [payload, sig] = acct.split('.');
+  const forged = Buffer.from(JSON.stringify(Object.assign(JSON.parse(Buffer.from(payload, 'base64url')), { a: 'ZZZ999' }))).toString('base64url');
+  assert.equal(e.checkPass(`${forged}.${sig}`, 1000), null);
+});
+
+test('the admin: signs in for Premium, hands out accounts, and can take them back', async () => {
+  const pw = 'correct horse battery';
+  await withServer({ adminPassword: pw }, async (base, dataDir) => {
+    const cfg = await (await fetch(`${base}/api/config`)).json();
+    assert.deepEqual([cfg.admin, cfg.unlock], [true, true]);
+
+    // Signing in: wrong password refused, admin endpoints need the session.
+    assert.equal((await post(`${base}/api/admin/login`, { password: 'nope' })).status, 403);
+    assert.equal((await fetch(`${base}/api/admin/accounts`)).status, 401);
+    const login = await (await post(`${base}/api/admin/login`, { password: pw })).json();
+    assert.ok(login.admin && login.pass);
+    assert.equal(login.dataLasts, true);
+    const admin = { 'X-Duel-Admin': login.admin };
+    // The admin's own phone has Premium.
+    assert.deepEqual(await (await fetch(`${base}/api/entitlement`, { headers: { 'X-Duel-Pass': login.pass } })).json(), { premium: true, kind: 'admin' });
+    // The admin's pass is not an admin session.
+    assert.equal((await fetch(`${base}/api/admin/accounts`, { headers: { 'X-Duel-Admin': login.pass } })).status, 401);
+
+    // An account for someone.
+    assert.equal((await post(`${base}/api/admin/accounts`, { name: '' }, admin)).status, 400);
+    const { account } = await (await post(`${base}/api/admin/accounts`, { name: 'Sam (nephew)', ends: '1y' }, admin)).json();
+    assert.match(account.code, /^\w{4}-\w{4}-\w{4}-\w{4}$/);
+    assert.ok(account.expires > Date.now() + 300 * 86400000);
+
+    // Sam types the code into the Premium sheet.
+    assert.equal((await post(`${base}/api/unlock`, { code: 'AAAA-BBBB-CCCC-DDDD' })).status, 403);
+    const signedIn = await (await post(`${base}/api/unlock`, { code: account.code.toLowerCase() })).json();
+    assert.deepEqual([signedIn.kind, signedIn.name], ['account', 'Sam (nephew)']);
+    const sam = { 'X-Duel-Pass': signedIn.token };
+    const ent = await (await fetch(`${base}/api/entitlement`, { headers: sam })).json();
+    assert.deepEqual([ent.premium, ent.kind, ent.name, ent.expires], [true, 'account', 'Sam (nephew)', account.expires]);
+    // Premium features work for Sam.
+    const game = await (await post(`${base}/api/questions`, { settings: { count: 20, personality: 'frost' } }, sam)).json();
+    assert.deepEqual([game.questions.length, game.settings.personality], [20, 'frost']);
+
+    // The admin sees it in the list, renames it, and Sam's phone hears about it.
+    const listed = await (await fetch(`${base}/api/admin/accounts`, { headers: admin })).json();
+    assert.equal(listed.accounts.length, 1);
+    assert.deepEqual([listed.accounts[0].signIns, listed.accounts[0].code], [1, account.code]);
+    await post(`${base}/api/admin/accounts/update`, { id: account.id, name: 'Sam' }, admin);
+    assert.equal((await (await fetch(`${base}/api/entitlement`, { headers: sam })).json()).name, 'Sam');
+    assert.equal((await post(`${base}/api/admin/accounts/update`, { id: 'NOPE00', name: 'x' }, admin)).status, 404);
+
+    // Taking it back: Sam's phone loses Premium, and the code stops working.
+    assert.equal((await post(`${base}/api/admin/accounts/remove`, { id: account.id }, admin)).status, 200);
+    assert.deepEqual(await (await fetch(`${base}/api/entitlement`, { headers: sam })).json(), { premium: false, reason: 'removed' });
+    const again = await post(`${base}/api/unlock`, { code: account.code });
+    assert.equal(again.status, 403);
+    assert.match((await again.json()).error, /closed/);
+    const capped = await (await post(`${base}/api/questions`, { settings: { count: 20 } }, sam)).json();
+    assert.equal(capped.questions.length, 10);
+
+    // A new code for someone whose code got out.
+    const { account: b } = await (await post(`${base}/api/admin/accounts`, { name: 'Ali' }, admin)).json();
+    const ali = { 'X-Duel-Pass': (await (await post(`${base}/api/unlock`, { code: b.code })).json()).token };
+    const { account: b2 } = await (await post(`${base}/api/admin/accounts/new-code`, { id: b.id }, admin)).json();
+    assert.notEqual(b2.code, b.code);
+    assert.equal((await (await fetch(`${base}/api/entitlement`, { headers: ali })).json()).premium, false);
+    assert.equal((await post(`${base}/api/unlock`, { code: b2.code })).status, 200);
+
+    // Names stay out of the server's files except the account list, and codes aren't stored.
+    await new Promise((r) => setTimeout(r, 50));
+    const saved = fs.readFileSync(path.join(dataDir, 'accounts.json'), 'utf8');
+    assert.ok(saved.includes('Ali') && !saved.includes(b2.code) && !saved.includes(b2.code.replace(/-/g, '')));
+  });
+});
+
+test('admin sessions end when the password changes, and accounts outlive a wiped disk', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'duel-'));
+  const start = async (options) => {
+    const server = createServer(Object.assign({ apiKey: '', dataDir, secret: 'test-secret-test-secret-test-secret', log: quiet }, options));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    return { server, base: `http://127.0.0.1:${server.address().port}` };
+  };
+  const stop = ({ server }) => new Promise((resolve) => server.close(resolve));
+  try {
+    let s = await start({ adminPassword: 'first-password', dataLasts: false });
+    const login = await (await post(`${s.base}/api/admin/login`, { password: 'first-password' })).json();
+    assert.equal(login.dataLasts, false);
+    const { account } = await (await post(`${s.base}/api/admin/accounts`, { name: 'Robin', ends: '3m' }, { 'X-Duel-Admin': login.admin })).json();
+    const robin = { 'X-Duel-Pass': (await (await post(`${s.base}/api/unlock`, { code: account.code })).json()).token };
+    await new Promise((r) => setTimeout(r, 50));
+    await stop(s);
+
+    // A new password and a wiped disk.
+    fs.rmSync(path.join(dataDir, 'accounts.json'));
+    s = await start({ adminPassword: 'second-password' });
+    assert.equal((await fetch(`${s.base}/api/admin/accounts`, { headers: { 'X-Duel-Admin': login.admin } })).status, 401);
+    assert.deepEqual(await (await fetch(`${s.base}/api/entitlement`, { headers: { 'X-Duel-Pass': login.pass } })).json(), { premium: false, reason: 'signed-out' });
+    // Robin's phone still has Premium, and brings the account back to the admin's list.
+    const ent = await (await fetch(`${s.base}/api/entitlement`, { headers: robin })).json();
+    assert.deepEqual([ent.premium, ent.name, ent.expires], [true, 'Robin', account.expires]);
+    const login2 = await (await post(`${s.base}/api/admin/login`, { password: 'second-password' })).json();
+    const list = await (await fetch(`${s.base}/api/admin/accounts`, { headers: { 'X-Duel-Admin': login2.admin } })).json();
+    assert.deepEqual(list.accounts.map((a) => [a.name, a.found]), [['Robin', true]]);
+    await stop(s);
+
+    // No admin password: no admin, but handed-out codes still work.
+    s = await start({});
+    assert.equal((await post(`${s.base}/api/admin/login`, { password: 'x' })).status, 404);
+    assert.equal((await post(`${s.base}/api/unlock`, { code: account.code })).status, 200);
+    await stop(s);
+
+    // Too short a password turns the admin off.
+    s = await start({ adminPassword: 'short' });
+    assert.equal((await (await fetch(`${s.base}/api/config`)).json()).admin, false);
+    await stop(s);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('admin sign-in is rate-limited', async () => {
+  await withServer({ adminPassword: 'long-enough-password' }, async (base) => {
+    for (let i = 0; i < 5; i++) assert.equal((await post(`${base}/api/admin/login`, { password: 'guess' + i })).status, 403);
+    assert.equal((await post(`${base}/api/admin/login`, { password: 'long-enough-password' })).status, 429);
+  });
+});
+
+test('passes near their end are renewed for accounts and the admin, not for unlock codes', async () => {
+  const { createEntitlements } = require('../entitlements.js');
+  await withServer({ adminPassword: 'long-enough-password', unlockCode: 'tester' }, async (base) => {
+    const e = createEntitlements('test-secret-test-secret-test-secret');
+    const login = await (await post(`${base}/api/admin/login`, { password: 'long-enough-password' })).json();
+    const { account } = await (await post(`${base}/api/admin/accounts`, { name: 'Jo' }, { 'X-Duel-Admin': login.admin })).json();
+    const soon = Date.now() - 350 * 86400000; // issued 350 days ago: 15 days left
+    const k = e.checkPass(login.pass).k;
+    const old = { admin: e.issuePass(365, soon, { adm: 1, k }).token, account: e.issuePass(365, soon, { a: account.id, nm: 'Jo', x: 0 }).token, code: e.issuePass(365, soon).token };
+    for (const [kind, token] of Object.entries(old)) {
+      const out = await (await fetch(`${base}/api/entitlement`, { headers: { 'X-Duel-Pass': token } })).json();
+      assert.equal(out.premium, true, kind);
+      if (kind === 'code') assert.equal(out.renew, undefined);
+      else assert.ok(e.checkPass(out.renew).exp > Date.now() + 360 * 86400000, kind);
+    }
+  });
 });
 
 test('reports are saved and rate-limited', async () => {
@@ -409,11 +552,11 @@ test('the Android app can call the API across origins, other sites cannot', asyn
   await withServer({}, async (base) => {
     const pre = await fetch(base + '/api/judge', {
       method: 'OPTIONS',
-      headers: { Origin: 'https://localhost', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,x-duel-pass' }
+      headers: { Origin: 'https://localhost', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,x-duel-pass,x-duel-admin' }
     });
     assert.equal(pre.status, 204);
     assert.equal(pre.headers.get('access-control-allow-origin'), 'https://localhost');
-    assert.match(pre.headers.get('access-control-allow-headers'), /X-Duel-Pass/);
+    assert.match(pre.headers.get('access-control-allow-headers'), /X-Duel-Pass, X-Duel-Admin/);
 
     const cfg = await fetch(base + '/api/config', { headers: { Origin: 'https://localhost' } });
     assert.equal(cfg.status, 200);

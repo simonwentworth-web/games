@@ -9,6 +9,8 @@
 
   const D = root.DWData;
   const PASS_KEY = 'duel.pass';
+  const PASS_INFO_KEY = 'duel.passInfo'; // whose pass it is: { kind: 'admin' | 'account' | 'code', name, expires }
+  const ADMIN_KEY = 'duel.admin'; // the admin's session, only ever sent to /api/admin/
   const SERVER_KEY = 'duel.server';
   const IS_APP = !!(root.DW_CONFIG && root.DW_CONFIG.app);
 
@@ -68,6 +70,34 @@
   const pass = () => {
     try {
       return localStorage.getItem(PASS_KEY) || '';
+    } catch (_) {
+      return '';
+    }
+  };
+
+  function passInfo() {
+    try {
+      const info = JSON.parse(localStorage.getItem(PASS_INFO_KEY));
+      if (info && typeof info.kind === 'string') return info;
+    } catch (_) {
+      /* none */
+    }
+    return { kind: pass() ? 'code' : '', name: '', expires: 0 };
+  }
+
+  function savePass(token, info) {
+    localStorage.setItem(PASS_KEY, token);
+    localStorage.setItem(PASS_INFO_KEY, JSON.stringify({ kind: info.kind || 'code', name: info.name || '', expires: Number(info.expires) || 0 }));
+  }
+
+  function forgetPass() {
+    localStorage.removeItem(PASS_KEY);
+    localStorage.removeItem(PASS_INFO_KEY);
+  }
+
+  const adminToken = () => {
+    try {
+      return localStorage.getItem(ADMIN_KEY) || '';
     } catch (_) {
       return '';
     }
@@ -148,31 +178,71 @@
     },
 
     hasPass: () => !!pass(),
+    /** Whose Premium this phone has: { kind: 'admin' | 'account' | 'code' | '', name, expires }. */
+    passInfo,
 
-    /** Whether this device's Premium pass is good. Removes a pass the server turns down. */
+    /**
+     * Whether this device's Premium pass is good: { premium, kind, name, expires } or
+     * { premium: false, reason } ('removed', 'ended', 'signed-out', 'invalid'). A pass the server
+     * turns down is removed; one near its end comes back renewed.
+     */
     async checkPass() {
-      if (!pass()) return false;
+      if (!pass()) return { premium: false };
       try {
         const out = await call('api/entitlement', { headers: headers() }, 4000);
-        if (!out.premium) localStorage.removeItem(PASS_KEY);
-        return !!out.premium;
+        if (!out.premium) {
+          forgetPass();
+          if (out.reason === 'signed-out') localStorage.removeItem(ADMIN_KEY);
+          return out;
+        }
+        savePass(out.renew || pass(), out);
+        return out;
       } catch (err) {
         if (err && (err.status === 401 || err.status === 403)) {
-          localStorage.removeItem(PASS_KEY);
-          return false;
+          forgetPass();
+          return { premium: false, reason: 'invalid' };
         }
-        return true; // can't check now (offline): trust the pass this device was given
+        return Object.assign({ premium: true, offline: true }, passInfo()); // can't check now (offline): trust the pass this device was given
       }
     },
 
+    /** The Premium sheet's code box: an account code the admin handed out, or a tester's unlock code. */
     async unlock(code) {
       const out = await call('api/unlock', { method: 'POST', headers: headers(true), body: JSON.stringify({ code }) }, 8000);
-      localStorage.setItem(PASS_KEY, out.token);
+      savePass(out.token, { kind: out.kind, name: out.name, expires: out.ends });
       return out;
     },
 
     forgetPass() {
-      localStorage.removeItem(PASS_KEY);
+      forgetPass();
+      localStorage.removeItem(ADMIN_KEY);
+    },
+
+    // ---------- the admin ----------
+    isAdmin: () => !!adminToken(),
+
+    /** Sign in as the admin: Premium for this phone, and the right to hand out accounts. */
+    async adminLogin(password) {
+      const out = await call('api/admin/login', { method: 'POST', headers: headers(true), body: JSON.stringify({ password }) }, 8000);
+      localStorage.setItem(ADMIN_KEY, out.admin);
+      savePass(out.pass, { kind: 'admin' });
+      return out;
+    },
+
+    /** An admin call: GET when there's no body. A refused session is forgotten, so the app asks for the password again. */
+    async admin(path, body) {
+      const h = Object.assign(headers(!!body), { 'X-Duel-Admin': adminToken() });
+      try {
+        return await call('api/admin/' + path, body ? { method: 'POST', headers: h, body: JSON.stringify(body) } : { headers: h, cache: 'no-store' }, 10000);
+      } catch (err) {
+        if (err.status === 401) localStorage.removeItem(ADMIN_KEY);
+        throw err;
+      }
+    },
+
+    adminSignOut() {
+      localStorage.removeItem(ADMIN_KEY);
+      if (passInfo().kind === 'admin') forgetPass();
     },
 
     /**

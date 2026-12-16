@@ -96,6 +96,10 @@
     pause: `<path fill="currentColor" stroke="none" d="M17 12h11v40H17zM36 12h11v40H36z"/>`,
     arrow: `<path d="M10 32h42M36 16l16 16-16 16"/>`,
     plus: `<path d="M32 12v40M12 32h40"/>`,
+    back: `<path d="M54 32H12M28 16 12 32l16 16"/>`,
+    copy: `<rect x="22" y="22" width="32" height="34" rx="6"/><path d="M42 22v-8a6 6 0 0 0-6-6H16a6 6 0 0 0-6 6v22a6 6 0 0 0 6 6h6"/>`,
+    key: `<circle cx="21" cy="32" r="11"/><path d="M32 32h24M48 32v10M56 32v8"/>`,
+    user: `<circle cx="32" cy="21" r="11"/><path d="M10 56c2-11 11-18 22-18s20 7 22 18"/>`,
     wifi: `<path d="M8 25c13.5-12 34.5-12 48 0M16 34c9-8 23-8 32 0M24 43c4.5-4 11.5-4 16 0"/><circle cx="32" cy="51" r="3" fill="currentColor" stroke="none"/>`
   };
 

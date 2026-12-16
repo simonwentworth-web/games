@@ -4,6 +4,7 @@
  *
  *   npm start                          serve the game on http://localhost:8080 (built-in questions)
  *   OPENAI_API_KEY=sk-... npm start    AI questions, AI judging, AI quizmaster voices, AI hearing
+ *   ADMIN_PASSWORD=... npm start       you sign in as the admin: Premium for you, and accounts to hand out
  *   PREMIUM_UNLOCK_CODE=... npm start  lets testers unlock premium with that code
  *
  * The API key never leaves this server. Questions it sends out are signed, so /api/judge only
@@ -21,6 +22,7 @@ const { pickFromBank } = require('./js/bank.js');
 const { createAI } = require('./ai.js');
 const { createStudio } = require('./studio.js');
 const { createEntitlements, loadSecret, createTrials } = require('./entitlements.js');
+const { createAccounts } = require('./accounts.js');
 
 const ROOT = __dirname;
 const PUBLIC_DIRS = new Set(['assets', 'css', 'js']);
@@ -52,14 +54,18 @@ function createServer(options) {
       studioVoice: process.env.STUDIO_VOICE !== 'off',
       factCheck: process.env.FACT_CHECK !== 'off',
       unlockCode: process.env.PREMIUM_UNLOCK_CODE || '',
+      adminPassword: process.env.ADMIN_PASSWORD || '',
       secret: process.env.ENTITLEMENT_SECRET || '',
       dataDir: process.env.DATA_DIR || path.join(ROOT, 'data'),
+      // Whether the data folder survives a restart. Render's free plan wipes it unless a disk is
+      // mounted (and DATA_DIR pointed at it); the admin screen warns about that.
+      dataLasts: !(process.env.RENDER && !process.env.DATA_DIR),
       // Pages on other origins allowed to call the API: the Android app's WebView by default.
       corsOrigins: process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean) : APP_ORIGINS,
       // Behind a hosting service's proxy every request comes from the proxy, so the player's
       // address has to come from X-Forwarded-For. Only turn this on behind a proxy you trust.
       trustProxy: /^(1|true|yes)$/i.test(process.env.TRUST_PROXY || ''),
-      limits: { questions: 6, judge: 40, tts: 90, sample: 12, transcribe: 30, unlock: 5, report: 10 }, // per client per minute
+      limits: { questions: 6, judge: 40, tts: 90, sample: 12, transcribe: 30, unlock: 5, report: 10, admin: 5, adminApi: 60 }, // per client per minute
       trialsPerIpPerDay: process.env.TRIALS_PER_IP_PER_DAY ? Math.max(0, Number(process.env.TRIALS_PER_IP_PER_DAY) || 0) : 3, // free AI-voice games handed to one connection a day
       fetch: globalThis.fetch,
       WebSocket: globalThis.WebSocket,
@@ -71,7 +77,14 @@ function createServer(options) {
   const studio = opts.apiKey && opts.studioVoice ? createStudio({ apiKey: opts.apiKey, baseUrl: opts.baseUrl, model: opts.voiceModel, WebSocket: opts.WebSocket, log: opts.log }) : null;
   let voiceStatus = studio ? 'unchecked' : 'off'; // 'ok' or 'failed' after the start-up check
   const ticketUse = new Map(); // game ticket id -> lines spoken
-  const passes = createEntitlements(loadSecret(opts.secret, opts.dataDir));
+  const secret = loadSecret(opts.secret, opts.dataDir);
+  const passes = createEntitlements(secret);
+  const accounts = createAccounts({ secret, dataDir: opts.dataDir, log: opts.log });
+  // The admin password, as a fingerprint that admin sessions and the admin's pass carry: change
+  // the password and every admin session and admin pass stops working.
+  const adminPassword = String(opts.adminPassword || '');
+  if (adminPassword && adminPassword.length < 8) opts.log.warn('[admin] ADMIN_PASSWORD is shorter than 8 characters, so admin sign-in is off.');
+  const adminKey = adminPassword.length >= 8 ? passes.fingerprint('admin', adminPassword) : '';
   const trials = createTrials(opts.dataDir, { perIpPerDay: opts.trialsPerIpPerDay, log: opts.log });
   const hits = new Map(); // `${bucket}:${ip}` -> recent timestamps
 
@@ -94,7 +107,7 @@ function createServer(options) {
     if (req.method !== 'OPTIONS') return false;
     send(res, 204, '', {
       'Access-Control-Allow-Methods': 'GET, HEAD, POST',
-      'Access-Control-Allow-Headers': 'Content-Type, X-Duel-Pass',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Duel-Pass, X-Duel-Admin',
       'Access-Control-Max-Age': '600'
     });
     return true;
@@ -138,17 +151,37 @@ function createServer(options) {
     return JSON.parse(buf.toString('utf8') || '{}');
   }
 
-  function isPremium(req, url) {
-    const token = req.headers['x-duel-pass'] || (url && url.searchParams.get('pass')) || '';
-    return passes.checkPass(String(token));
+  /**
+   * Who a request's Premium pass belongs to: { premium, kind: 'admin' | 'account' | 'code', name,
+   * expires, data }, or { premium: false, reason } with why not ('removed', 'ended', 'signed-out',
+   * 'invalid'; no reason when there is no pass at all).
+   */
+  function passInfo(req, url) {
+    const token = String(req.headers['x-duel-pass'] || (url && url.searchParams.get('pass')) || '');
+    if (!token) return { premium: false };
+    const data = passes.checkPass(token);
+    if (!data) return { premium: false, reason: 'invalid' };
+    if (data.adm) return adminKey && data.k === adminKey ? { premium: true, kind: 'admin', data } : { premium: false, reason: 'signed-out' };
+    if (data.a) {
+      const c = accounts.check(data);
+      return c.ok ? { premium: true, kind: 'account', name: c.account.name, expires: c.account.expires, data } : { premium: false, reason: c.reason };
+    }
+    return { premium: true, kind: 'code', data };
   }
+
+  const isPremium = (req, url) => passInfo(req, url).premium;
+
+  /** A pass for an account, carrying its name and end date so a server that lost its list can learn them again. */
+  const accountPass = (account) => passes.issuePass(365, Date.now(), { a: account.id, nm: account.name, x: account.expires || 0 });
+  const adminPass = () => passes.issuePass(365, Date.now(), { adm: 1, k: adminKey });
 
   function config() {
     return {
       ai: !!ai,
       studioVoice: !!studio && voiceStatus !== 'failed',
       aiHearing: !!ai,
-      unlock: !!opts.unlockCode,
+      unlock: !!opts.unlockCode || !!adminKey || accounts.count() > 0, // the Premium sheet takes a code
+      admin: !!adminKey,
       models: ai ? Object.assign({}, ai.models, { voice: studio ? studio.model : null }) : null
     };
   }
@@ -374,8 +407,27 @@ function createServer(options) {
   }
 
   // ---------- premium passes ----------
+  /**
+   * Is this phone's pass still good, and whose is it? An admin's or account holder's pass that is
+   * within a month of running out is renewed, so a phone that keeps playing stays signed in.
+   */
+  function handleEntitlement(req, res) {
+    const info = passInfo(req);
+    const out = { premium: info.premium };
+    if (info.reason) out.reason = info.reason;
+    if (info.premium) {
+      out.kind = info.kind;
+      if (info.kind === 'account') Object.assign(out, { name: info.name, expires: info.expires });
+      const left = Number(info.data.exp) - Date.now();
+      if (left < 30 * 86400000 && info.kind !== 'code') {
+        out.renew = (info.kind === 'admin' ? adminPass() : accountPass(accounts.get(info.data.a))).token;
+      }
+    }
+    sendJson(res, 200, out);
+  }
+
+  /** The Premium sheet's code box: a tester's unlock code, or an account code the admin handed out. */
   async function handleUnlock(req, res) {
-    if (!opts.unlockCode) return sendJson(res, 404, { error: 'Unlock codes are not set up on this server.' });
     if (!allow(req, 'unlock')) return sendJson(res, 429, { error: 'Too many tries. Wait a minute.' });
     let body;
     try {
@@ -383,9 +435,82 @@ function createServer(options) {
     } catch (_) {
       return sendJson(res, 400, { error: 'Expected a small JSON body.' });
     }
-    if (!passes.codeMatches(body.code, opts.unlockCode)) return sendJson(res, 403, { error: 'That code didn’t work.' });
-    sendJson(res, 200, passes.issuePass());
+    if (opts.unlockCode && passes.codeMatches(body.code, opts.unlockCode)) return sendJson(res, 200, Object.assign({ kind: 'code' }, passes.issuePass()));
+    const result = accounts.signIn(body.code);
+    if (result.ok) {
+      opts.log.log(`[accounts] ${result.account.id} signed in`);
+      return sendJson(res, 200, Object.assign({ kind: 'account', name: result.account.name, ends: result.account.expires }, accountPass(result.account)));
+    }
+    const why = {
+      removed: 'That account has been closed. Ask whoever gave you the code.',
+      ended: 'That account’s Premium has ended. Ask whoever gave you the code.',
+      full: 'This server can’t take any more accounts.'
+    };
+    sendJson(res, 403, { error: why[result.reason] || 'That code didn’t work. Check it and try again.' });
   }
+
+  // ---------- the admin ----------
+  // POST /api/admin/login { password }       -> { admin: session, pass: Premium for the admin's phone }
+  // GET  /api/admin/accounts                 -> { accounts, dataLasts, max }
+  // POST /api/admin/accounts { name, ends }  -> { account }      ends: never | 1w | 1m | 3m | 1y
+  // POST /api/admin/accounts/update { id, name?, ends? }  (ends may also be 'keep')
+  // POST /api/admin/accounts/new-code { id } (the old code stops working)
+  // POST /api/admin/accounts/remove { id }
+  // Everything but login needs the session in an X-Duel-Admin header.
+  async function handleAdminLogin(req, res) {
+    if (!adminKey) return sendJson(res, 404, { error: 'There is no admin on this server. Set ADMIN_PASSWORD to have one.' });
+    if (!allow(req, 'admin')) return sendJson(res, 429, { error: 'Too many tries. Wait a minute.' });
+    let body;
+    try {
+      body = await readJson(req, 1024);
+    } catch (_) {
+      return sendJson(res, 400, { error: 'Expected a small JSON body.' });
+    }
+    if (!passes.secretMatches(body.password, adminPassword)) {
+      opts.log.warn(`[admin] wrong password from ${clientIp(req)}`);
+      return sendJson(res, 403, { error: 'That’s not the admin password.' });
+    }
+    opts.log.log(`[admin] signed in from ${clientIp(req)}`);
+    sendJson(res, 200, { admin: passes.issueToken('admin', { k: adminKey }, 30 * 86400000), pass: adminPass().token, dataLasts: opts.dataLasts });
+  }
+
+  function adminRoute(fn) {
+    return async (req, res, url) => {
+      if (!adminKey) return sendJson(res, 404, { error: 'There is no admin on this server.' });
+      const session = passes.checkToken('admin', String(req.headers['x-duel-admin'] || ''));
+      if (!session || session.k !== adminKey) return sendJson(res, 401, { error: 'Sign in as the admin again.' });
+      if (!allow(req, 'adminApi')) return sendJson(res, 429, { error: 'Too many changes at once. Wait a minute.' });
+      let body = {};
+      if (req.method === 'POST') {
+        try {
+          body = await readJson(req, 2048);
+        } catch (_) {
+          return sendJson(res, 400, { error: 'Expected a small JSON body.' });
+        }
+      }
+      try {
+        const out = fn(body, url);
+        if (out === null) return sendJson(res, 404, { error: 'There’s no such account. It may have been removed.' });
+        sendJson(res, 200, out);
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
+    };
+  }
+
+  const listAccounts = () => ({ accounts: accounts.list(), dataLasts: opts.dataLasts, max: accounts.max });
+  const one = (account) => (account ? { account } : null);
+  const adminRoutes = {
+    'GET /api/admin/accounts': adminRoute(listAccounts),
+    'POST /api/admin/accounts': adminRoute((b) => {
+      const account = accounts.create({ name: b.name, ends: b.ends });
+      opts.log.log(`[admin] made account ${account.id}`);
+      return { account };
+    }),
+    'POST /api/admin/accounts/update': adminRoute((b) => one(accounts.update(String(b.id || ''), { name: b.name, ends: b.ends }))),
+    'POST /api/admin/accounts/new-code': adminRoute((b) => one(accounts.newCode(String(b.id || '')))),
+    'POST /api/admin/accounts/remove': adminRoute((b) => (accounts.remove(String(b.id || '')) ? { ok: true } : null))
+  };
 
   // ---------- reports (Play policy: players can flag AI content) ----------
   async function handleReport(req, res) {
@@ -438,14 +563,16 @@ function createServer(options) {
 
   const routes = {
     'GET /api/config': (req, res) => sendJson(res, 200, config()),
-    'GET /api/entitlement': (req, res) => sendJson(res, 200, { premium: isPremium(req) }),
+    'GET /api/entitlement': handleEntitlement,
     'POST /api/questions': handleQuestions,
     'POST /api/judge': handleJudge,
     'GET /api/tts': handleTts,
     'HEAD /api/tts': handleTts,
     'POST /api/transcribe': handleTranscribe,
     'POST /api/unlock': handleUnlock,
-    'POST /api/report': handleReport
+    'POST /api/report': handleReport,
+    'POST /api/admin/login': handleAdminLogin,
+    ...adminRoutes
   };
 
   /**
@@ -502,6 +629,7 @@ if (require.main === module) {
     const key = !!process.env.OPENAI_API_KEY;
     console.log(`Duel of Wits running at http://localhost:${port}`);
     console.log(key ? 'AI: on (questions, judging, quizmaster voices, AI hearing)' : 'AI: off — built-in questions and local judging (set OPENAI_API_KEY to turn it on)');
+    console.log(process.env.ADMIN_PASSWORD ? 'Admin: sign in from the Premium sheet with ADMIN_PASSWORD' : 'Admin: off (set ADMIN_PASSWORD to manage Premium accounts)');
     console.log(process.env.PREMIUM_UNLOCK_CODE ? 'Premium: testers can unlock with PREMIUM_UNLOCK_CODE' : 'Premium: no unlock code set');
     if (key) server.checkVoice();
   });

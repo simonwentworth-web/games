@@ -15,9 +15,20 @@ services:
         value: "22"
       - key: OPENAI_API_KEY
         sync: false # paste your OpenAI key when Render asks; it never leaves the server
+      - key: ADMIN_PASSWORD
+        sync: false # your admin password: sign in from the game's Premium sheet to get Premium and hand out accounts
       - key: PREMIUM_UNLOCK_CODE
         sync: false # a code testers can type to unlock Premium (leave empty for none)
       - key: ENTITLEMENT_SECRET
         generateValue: true # signs Premium passes and game tickets; keeps them valid across restarts
       - key: TRUST_PROXY
         value: "1" # Render's proxy passes on each player's address, for fair rate limits
+    # To keep the admin's list of accounts (and the free-trial list) across restarts, the server
+    # needs a disk. Disks need a paid instance: set plan to "starter", then uncomment these lines.
+    # disk:
+    #   name: duel-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
+    # and add to envVars:
+    #   - key: DATA_DIR
+    #     value: /var/data

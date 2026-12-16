@@ -185,10 +185,23 @@
 
   async function checkPremium() {
     if (!API.hasPass()) return;
-    const ok = await API.checkPass();
-    if (ok === app.premium) return;
-    app.premium = ok;
-    if (!ok) {
+    const out = await API.checkPass();
+    if (out.premium === app.premium) return;
+    if (!out.premium) {
+      const why = {
+        removed: 'The Premium account on this phone was closed, so Premium is off.',
+        ended: 'The Premium account on this phone has ended, so Premium is off.',
+        'signed-out': 'You’ve been signed out as the admin. Sign in again for Premium.'
+      };
+      if (why[out.reason]) toast(why[out.reason], 6000);
+    }
+    setPremium(out.premium);
+  }
+
+  /** Premium switched on or off on this phone: free players lose the Premium choices. */
+  function setPremium(on) {
+    app.premium = on;
+    if (!on) {
       app.settings = D.sanitizeSettings(app.settings, false, { trial: trialOpen() }).settings;
       saveSettings();
     }
@@ -501,17 +514,33 @@
   }
 
   // ---------- premium ----------
+  const DATE = { day: 'numeric', month: 'short', year: 'numeric' };
+  const dateText = (ms) => new Date(ms).toLocaleDateString(undefined, DATE);
+
   function openPremium() {
     $('#premium-features').replaceChildren(...D.PREMIUM_FEATURES.map((f) => el('li', {}, [el('div', {}, [el('strong', { text: f.title }), el('p', { text: f.text })])])));
+    const info = API.passInfo();
+    const takesCode = !!(app.cfg && app.cfg.unlock);
     $('#premium-buy').hidden = app.premium;
     $('#premium-owned').hidden = !app.premium;
-    $('#unlock-form').hidden = !(app.cfg && app.cfg.unlock);
-    $('#premium-note').textContent =
-      app.cfg && app.cfg.unlock
-        ? 'Buying Premium through Google Play is coming soon. Testers with an unlock code can enter it here.'
-        : !app.cfg
-          ? 'Premium needs the game server, and buying it through Google Play is coming soon.'
-          : 'Buying Premium through Google Play is coming soon.';
+    $('#premium-who').textContent =
+      info.kind === 'admin'
+        ? 'You’re signed in as the admin, so Premium is on.'
+        : info.kind === 'account'
+          ? info.name
+            ? `Premium is on. This phone is signed in as ${info.name}.`
+            : 'Premium is on. This phone is signed in with an account code.'
+          : 'Premium is unlocked on this device. Enjoy!';
+    $('#premium-ends').hidden = !(info.kind === 'account' && info.expires);
+    if (info.expires) $('#premium-ends').textContent = `Premium ends on ${dateText(info.expires)}.`;
+    $('#unlock-form').hidden = !takesCode;
+    $('#premium-note').textContent = !app.cfg
+      ? 'Premium needs the game server, and buying it through Google Play is coming soon.'
+      : takesCode
+        ? 'Buying Premium through Google Play is coming soon. If someone gave you an account code, type it here.'
+        : 'Buying Premium through Google Play is coming soon.';
+    $('#admin-open').hidden = !API.isAdmin();
+    $('#admin-signin-open').hidden = API.isAdmin() || !(app.cfg && app.cfg.admin);
     $('#unlock-msg').textContent = '';
     $('#dlg-premium').showModal();
   }
@@ -522,15 +551,306 @@
     if (!code) return;
     $('#unlock-msg').textContent = 'Checking…';
     try {
-      await API.unlock(code);
-      app.premium = true;
+      const out = await API.unlock(code);
+      $('#unlock-code').value = '';
       $('#unlock-msg').textContent = '';
       $('#dlg-premium').close();
-      renderSetup();
-      toast('Premium unlocked. Enjoy!');
+      setPremium(true);
+      toast(out.kind === 'account' && out.name ? `Welcome, ${out.name}! Premium is on.` : 'Premium unlocked. Enjoy!');
     } catch (err) {
       $('#unlock-msg').textContent = err.message || 'That didn’t work.';
     }
+  }
+
+  // ---------- the admin: Premium accounts for the people you choose ----------
+  const ENDS = [
+    { value: 'never', label: 'No end date' },
+    { value: '1w', label: '1 week' },
+    { value: '1m', label: '1 month' },
+    { value: '3m', label: '3 months' },
+    { value: '1y', label: '1 year' }
+  ];
+  const admin = { accounts: [], dataLasts: true, loaded: false, error: '', ends: 'never', made: null, editing: null, editEnds: 'keep' };
+
+  function openAdminSignIn() {
+    for (const d of $$('dialog[open]')) d.close();
+    $('#admin-password').value = '';
+    $('#admin-msg').textContent = '';
+    $('#dlg-admin').showModal();
+  }
+
+  async function adminSignIn(e) {
+    e.preventDefault();
+    const password = $('#admin-password').value;
+    if (!password) return;
+    $('#admin-msg').textContent = 'Checking…';
+    try {
+      const out = await API.adminLogin(password);
+      $('#admin-password').value = '';
+      $('#dlg-admin').close();
+      admin.dataLasts = out.dataLasts !== false;
+      setPremium(true);
+      toast('Signed in as the admin. Premium is on.');
+      openAdmin();
+    } catch (err) {
+      $('#admin-msg').textContent = err.message || 'That didn’t work.';
+    }
+  }
+
+  function openAdmin() {
+    if (!API.isAdmin()) return openAdminSignIn();
+    for (const d of $$('dialog[open]')) d.close();
+    if (!history.state || history.state.duel !== 'admin') history.pushState({ duel: 'admin' }, '');
+    admin.made = null;
+    show('admin');
+    renderAdmin();
+    loadAccounts();
+  }
+
+  /** Back to the setup screen (through the history, so the Android back button agrees). */
+  function leaveAdmin() {
+    for (const d of $$('dialog[open]')) d.close();
+    if (history.state && history.state.duel === 'admin') history.back();
+    else {
+      show('setup');
+      renderSetup();
+    }
+  }
+
+  function adminFailed(err, msgSel) {
+    if (err.status === 401) {
+      toast('Sign in as the admin again.');
+      return openAdminSignIn();
+    }
+    const text = err.status ? err.message : 'Can’t reach the game server. Check the connection and try again.';
+    if (msgSel) $(msgSel).textContent = text;
+    else toast(text);
+  }
+
+  async function loadAccounts() {
+    admin.error = '';
+    try {
+      const out = await API.admin('accounts');
+      Object.assign(admin, { accounts: out.accounts, dataLasts: out.dataLasts !== false, loaded: true });
+    } catch (err) {
+      if (err.status === 401) return adminFailed(err);
+      admin.error = err.status ? err.message : 'Can’t reach the game server to load the accounts. Check the connection and try again.';
+    }
+    if (document.body.dataset.screen === 'admin') renderAdmin();
+  }
+
+  const endsText = (a) => (!a.expires ? 'No end date' : a.status === 'ended' ? `Ended ${dateText(a.expires)}` : `Ends ${dateText(a.expires)}`);
+
+  function whenText(ms) {
+    const days = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86400000);
+    return days <= 0 ? 'today' : days === 1 ? 'yesterday' : days < 7 ? `${days} days ago` : dateText(ms);
+  }
+
+  function usageText(a) {
+    if (!a.signIns && !a.lastSeen) return 'Not used yet';
+    const parts = [];
+    if (a.signIns) parts.push(`signed in ${a.signIns === 1 ? 'once' : a.signIns + ' times'}`);
+    if (a.lastSeen) parts.push(`last played ${whenText(a.lastSeen)}`);
+    const text = parts.join(', ');
+    return text[0].toUpperCase() + text.slice(1);
+  }
+
+  const shareText = (a) => `Here’s your Premium code for Duel of Wits: ${a.code}\nIn the game, tap the crown at the top, type the code and tap Sign in.`;
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      const ta = el('textarea', { readonly: true, class: 'offscreen' });
+      ta.value = text;
+      document.body.append(ta);
+      ta.select();
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch (_) {
+        /* no clipboard */
+      }
+      ta.remove();
+      return ok;
+    }
+  }
+
+  async function copyCode(a) {
+    if (await copyText(shareText(a))) toast(`Copied the code${a.name ? ` for ${a.name}` : ''}, with how to use it. Paste it into a message.`);
+    else toast('Couldn’t copy. Press and hold the code to copy it yourself.');
+  }
+
+  function shareCode(a) {
+    navigator.share({ title: 'Duel of Wits Premium', text: shareText(a) }).catch(() => {});
+  }
+
+  function renderAdmin() {
+    $('#admin-warn').hidden = admin.dataLasts;
+    segmented($('#acct-ends'), ENDS, admin.ends, (v) => {
+      admin.ends = v;
+      renderAdmin();
+    });
+
+    const made = admin.made;
+    $('#acct-made').hidden = !made;
+    if (made) {
+      $('#acct-made-name').textContent = made.name;
+      $('#acct-made-code').textContent = made.code;
+      $('#acct-made-share').hidden = !navigator.share;
+    }
+
+    const list = admin.accounts;
+    $('#acct-count').textContent = list.length ? `(${list.length})` : '';
+    $('#acct-empty').hidden = admin.loaded && !admin.error && list.length > 0;
+    $('#acct-empty').textContent = admin.error || (!admin.loaded ? 'Loading the accounts…' : 'No accounts yet. Make one above and give its code to someone.');
+    $('#acct-list').replaceChildren(
+      ...list.map((a) =>
+        el('li', { class: 'acct' + (a.status === 'ended' ? ' ended' : '') }, [
+          el('button', { type: 'button', class: 'acct-main', onclick: () => openAccount(a.id) }, [
+            el('span', { class: 'acct-name' }, [a.name || 'Unnamed account', a.status === 'ended' ? el('span', { class: 'acct-tag', text: 'Ended' }) : null, a.found ? el('span', { class: 'acct-tag', text: 'Found again' }) : null]),
+            el('span', { class: 'acct-code', text: a.code }),
+            el('span', { class: 'acct-meta', text: `${endsText(a)} · ${usageText(a)}` })
+          ]),
+          el('button', { type: 'button', class: 'round-btn small', 'aria-label': `Copy the code${a.name ? ' for ' + a.name : ''}`, onclick: () => copyCode(a) }, [ico('copy')])
+        ])
+      )
+    );
+  }
+
+  async function createAccount(e) {
+    e.preventDefault();
+    const name = $('#acct-name').value.trim();
+    if (!name) {
+      $('#acct-msg').textContent = 'Type who the account is for, so you know whose it is.';
+      $('#acct-name').focus();
+      return;
+    }
+    $('#acct-msg').textContent = 'Making the account…';
+    try {
+      const { account } = await API.admin('accounts', { name, ends: admin.ends });
+      admin.accounts = [account].concat(admin.accounts.filter((a) => a.id !== account.id));
+      admin.made = account;
+      $('#acct-name').value = '';
+      $('#acct-msg').textContent = '';
+      renderAdmin();
+      $('#acct-made').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    } catch (err) {
+      $('#acct-msg').textContent = '';
+      adminFailed(err, '#acct-msg');
+    }
+  }
+
+  const editing = () => admin.accounts.find((a) => a.id === admin.editing);
+
+  function disarm() {
+    for (const b of [$('#acct-newcode'), $('#acct-remove')]) {
+      delete b.dataset.armed;
+      b.textContent = b.dataset.label || b.textContent;
+    }
+  }
+
+  function arm(button, text) {
+    if (button.dataset.armed) return true;
+    button.dataset.label = button.dataset.label || button.textContent;
+    button.dataset.armed = '1';
+    button.textContent = text;
+    return false;
+  }
+
+  function renderAccount() {
+    const a = editing();
+    if (!a) return;
+    $('#acct-title').textContent = a.name || 'Account';
+    $('#acct-code').textContent = a.code;
+    $('#acct-share').hidden = !navigator.share;
+    const made = `Made ${dateText(a.created)}. ${usageText(a)}.`;
+    $('#acct-info').textContent = a.found ? `${made} The server lost its list and found this account again when it was used: give it its name back.` : made;
+    segmented($('#acct-edit-ends'), [{ value: 'keep', label: 'Keep' }].concat(ENDS), admin.editEnds, (v) => {
+      admin.editEnds = v;
+      renderAccount();
+    });
+    const now = !a.expires ? 'no end date' : `${a.status === 'ended' ? 'ended' : 'ends'} ${dateText(a.expires)}`;
+    $('#acct-edit-now').textContent = `Now: ${now}. A new end date counts from today.`;
+  }
+
+  function openAccount(id) {
+    admin.editing = id;
+    admin.editEnds = 'keep';
+    const a = editing();
+    if (!a) return;
+    $('#acct-edit-name').value = a.name;
+    $('#acct-edit-msg').textContent = '';
+    disarm();
+    renderAccount();
+    $('#dlg-acct').showModal();
+  }
+
+  function replaceAccount(oldId, account) {
+    admin.accounts = admin.accounts.map((a) => (a.id === oldId ? account : a));
+    if (admin.made && admin.made.id === oldId) admin.made = account;
+    admin.editing = account.id;
+  }
+
+  async function saveAccount(e) {
+    e.preventDefault();
+    const a = editing();
+    if (!a) return;
+    $('#acct-edit-msg').textContent = 'Saving…';
+    try {
+      const { account } = await API.admin('accounts/update', { id: a.id, name: $('#acct-edit-name').value, ends: admin.editEnds });
+      replaceAccount(a.id, account);
+      $('#dlg-acct').close();
+      renderAdmin();
+      toast('Saved.');
+    } catch (err) {
+      $('#acct-edit-msg').textContent = '';
+      adminFailed(err, '#acct-edit-msg');
+    }
+  }
+
+  async function newCode(e) {
+    const a = editing();
+    if (!a || !arm(e.currentTarget, 'Tap again: the old code stops working')) return;
+    disarm();
+    $('#acct-edit-msg').textContent = 'Making a new code…';
+    try {
+      const { account } = await API.admin('accounts/new-code', { id: a.id });
+      replaceAccount(a.id, account);
+      $('#acct-edit-msg').textContent = '';
+      renderAccount();
+      renderAdmin();
+      toast('New code made. The old one no longer works, and phones signed in with it lose Premium.', 6000);
+    } catch (err) {
+      $('#acct-edit-msg').textContent = '';
+      adminFailed(err, '#acct-edit-msg');
+    }
+  }
+
+  async function removeAccount(e) {
+    const a = editing();
+    if (!a || !arm(e.currentTarget, `Tap again to remove ${a.name || 'this account'}`)) return;
+    disarm();
+    try {
+      await API.admin('accounts/remove', { id: a.id });
+      admin.accounts = admin.accounts.filter((x) => x.id !== a.id);
+      if (admin.made && admin.made.id === a.id) admin.made = null;
+      $('#dlg-acct').close();
+      renderAdmin();
+      toast(`Removed${a.name ? ' ' + a.name : ''}. That code no longer works.`);
+    } catch (err) {
+      adminFailed(err, '#acct-edit-msg');
+    }
+  }
+
+  function adminSignOut() {
+    API.adminSignOut();
+    admin.accounts = [];
+    admin.loaded = false;
+    leaveAdmin();
+    setPremium(API.hasPass());
+    toast('Signed out of admin on this phone.');
   }
 
   // ---------- starting a game ----------
@@ -1146,12 +1466,25 @@
     $('#unlock-form').addEventListener('submit', unlock);
     $('#premium-forget').addEventListener('click', () => {
       API.forgetPass();
-      app.premium = false;
-      app.settings = D.sanitizeSettings(app.settings, false, { trial: trialOpen() }).settings;
-      saveSettings();
       $('#dlg-premium').close();
-      renderSetup();
+      setPremium(false);
+      toast('Signed out. Premium is off on this phone.');
     });
+
+    // The admin
+    $('#admin-signin-open').addEventListener('click', openAdminSignIn);
+    $('#admin-open').addEventListener('click', openAdmin);
+    $('#admin-form').addEventListener('submit', adminSignIn);
+    $('#admin-back').addEventListener('click', leaveAdmin);
+    $('#admin-signout').addEventListener('click', adminSignOut);
+    $('#acct-form').addEventListener('submit', createAccount);
+    $('#acct-made-copy').addEventListener('click', () => admin.made && copyCode(admin.made));
+    $('#acct-made-share').addEventListener('click', () => admin.made && shareCode(admin.made));
+    $('#acct-copy').addEventListener('click', () => editing() && copyCode(editing()));
+    $('#acct-share').addEventListener('click', () => editing() && shareCode(editing()));
+    $('#acct-edit').addEventListener('submit', saveAccount);
+    $('#acct-newcode').addEventListener('click', newCode);
+    $('#acct-remove').addEventListener('click', removeAccount);
     $$('[data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
 
     // The studio
@@ -1260,6 +1593,10 @@
         openPause();
       } else if (document.body.dataset.screen === 'game' || document.body.dataset.screen === 'results') {
         stopEverything();
+        show('setup');
+        renderSetup();
+      } else if (document.body.dataset.screen === 'admin') {
+        for (const d of $$('dialog[open]')) d.close();
         show('setup');
         renderSetup();
       }

@@ -204,6 +204,49 @@
     </div>
   </section>
 
+  <!-- ============ ADMIN ============ -->
+  <section id="admin" class="screen admin" hidden aria-labelledby="admin-title">
+    <header class="topbar">
+      <button type="button" id="admin-back" class="round-btn" aria-label="Back to the game"><span data-icon="back"></span></button>
+      <button type="button" class="text-btn" id="admin-signout">Sign out of admin</button>
+    </header>
+    <h1 id="admin-title" class="mega admin-title">Accounts</h1>
+    <p class="tagline">Premium for the people you choose. Make an account, give them its code, and Premium is theirs on any phone they sign in on.</p>
+    <div class="warn-note" id="admin-warn" hidden>
+      <p>This server forgets its list when it restarts, because its disk is wiped (Render’s free plan). The codes you hand out keep working, and accounts come back to the list as people use them. But a removed account can start working again, and a new name or end date can be lost. A disk on the server keeps everything: see “Accounts” in the README.</p>
+    </div>
+
+    <section class="block" aria-labelledby="h-new">
+      <h2 class="block-title" id="h-new"><span class="num">01</span>New account</h2>
+      <form id="acct-form" autocomplete="off">
+        <div class="field">
+          <span class="field-icon" data-icon="user"></span>
+          <label for="acct-name" class="sr-only">Who it's for</label>
+          <input id="acct-name" maxlength="40" placeholder="Who it's for, e.g. Sam (nephew)" enterkeyhint="done">
+        </div>
+        <span class="field-label" id="l-ends">Premium ends</span>
+        <div id="acct-ends" class="pills wrap compact ends" role="radiogroup" aria-labelledby="l-ends"></div>
+        <p class="form-msg" id="acct-msg" role="status"></p>
+        <button class="pill solid acct-create"><span data-icon="plus"></span>Create account</button>
+      </form>
+      <div class="code-card made" id="acct-made" hidden>
+        <p class="eyebrow">Code for <span id="acct-made-name"></span></p>
+        <p class="code" id="acct-made-code"></p>
+        <p class="code-how">Give them this code. In the game they tap the crown, type the code and tap Sign in.</p>
+        <div class="code-actions">
+          <button type="button" class="pill small light" id="acct-made-copy"><span data-icon="copy"></span>Copy</button>
+          <button type="button" class="pill small ghost" id="acct-made-share" hidden>Share</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" aria-labelledby="h-accts">
+      <h2 class="block-title" id="h-accts"><span class="num">02</span>Accounts <span class="count" id="acct-count"></span></h2>
+      <p class="hint" id="acct-empty"></p>
+      <ul class="acct-list" id="acct-list"></ul>
+    </section>
+  </section>
+
   <!-- ============ DIALOGS ============ -->
   <dialog id="dlg-pause" class="sheet" aria-labelledby="pause-title">
     <h2 id="pause-title" class="sheet-title">Paused</h2>
@@ -227,19 +270,69 @@
     <h2 id="premium-title" class="sheet-title">Premium</h2>
     <ul class="features" id="premium-features"></ul>
     <div id="premium-buy">
-      <p class="hint" id="premium-note">Buying Premium through Google Play is coming soon. Testers with an unlock code can enter it here.</p>
+      <p class="hint" id="premium-note">Buying Premium through Google Play is coming soon.</p>
       <form id="unlock-form" class="field boxed">
-        <label for="unlock-code" class="sr-only">Unlock code</label>
-        <input id="unlock-code" placeholder="Unlock code" autocapitalize="characters" maxlength="40">
-        <button class="pill small solid">Unlock</button>
+        <span class="field-icon" data-icon="key"></span>
+        <label for="unlock-code" class="sr-only">Account code</label>
+        <input id="unlock-code" placeholder="Account code" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="40" enterkeyhint="go">
+        <button class="pill small solid">Sign in</button>
       </form>
       <p class="form-msg" id="unlock-msg" role="status"></p>
     </div>
-    <div id="premium-owned" hidden>
-      <p class="owned">Premium is unlocked on this device. Enjoy!</p>
-      <button type="button" class="text-btn" id="premium-forget">Remove Premium from this device</button>
+    <div id="premium-owned" class="premium-owned" hidden>
+      <p class="owned" id="premium-who">Premium is unlocked on this device. Enjoy!</p>
+      <p class="hint" id="premium-ends" hidden></p>
+      <button type="button" class="text-btn" id="premium-forget">Sign out on this phone</button>
     </div>
-    <div class="sheet-actions"><button type="button" class="pill ghost" data-close>Close</button></div>
+    <div class="sheet-actions">
+      <button type="button" class="pill solid" id="admin-open" hidden><span data-icon="user"></span>Manage accounts</button>
+      <button type="button" class="pill ghost" data-close>Close</button>
+    </div>
+    <button type="button" class="text-btn admin-link" id="admin-signin-open" hidden>Admin sign-in</button>
+  </dialog>
+
+  <dialog id="dlg-admin" class="sheet" aria-labelledby="admin-login-title">
+    <h2 id="admin-login-title" class="sheet-title">Admin</h2>
+    <p class="hint">For whoever runs this game server. Sign in with the admin password set on the server to get Premium on this phone and hand out Premium accounts.</p>
+    <form id="admin-form">
+      <div class="field boxed">
+        <span class="field-icon" data-icon="key"></span>
+        <label for="admin-password" class="sr-only">Admin password</label>
+        <input id="admin-password" type="password" placeholder="Admin password" autocomplete="current-password" maxlength="200" enterkeyhint="go">
+      </div>
+      <p class="form-msg" id="admin-msg" role="status"></p>
+      <div class="sheet-actions">
+        <button class="pill solid">Sign in</button>
+        <button type="button" class="pill ghost" data-close>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-acct" class="sheet" aria-labelledby="acct-title">
+    <h2 id="acct-title" class="sheet-title">Account</h2>
+    <div class="code-card">
+      <p class="eyebrow">Their code</p>
+      <p class="code" id="acct-code"></p>
+      <div class="code-actions">
+        <button type="button" class="pill small light" id="acct-copy"><span data-icon="copy"></span>Copy</button>
+        <button type="button" class="pill small ghost" id="acct-share" hidden>Share</button>
+      </div>
+    </div>
+    <p class="hint" id="acct-info"></p>
+    <form id="acct-edit" autocomplete="off">
+      <label for="acct-edit-name" class="field-label">Who it's for</label>
+      <div class="field boxed"><input id="acct-edit-name" maxlength="40" enterkeyhint="done"></div>
+      <span class="field-label" id="l-edit-ends">Premium ends</span>
+      <div id="acct-edit-ends" class="pills wrap compact ends" role="radiogroup" aria-labelledby="l-edit-ends"></div>
+      <p class="hint" id="acct-edit-now"></p>
+      <p class="form-msg" id="acct-edit-msg" role="status"></p>
+      <div class="sheet-actions">
+        <button class="pill solid">Save</button>
+        <button type="button" class="pill ghost" id="acct-newcode">New code</button>
+        <button type="button" class="pill ghost danger" id="acct-remove">Remove account</button>
+        <button type="button" class="pill ghost" data-close>Close</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="dlg-link" class="sheet" aria-labelledby="link-title">

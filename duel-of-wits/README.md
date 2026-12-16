@@ -93,9 +93,51 @@ to any one connection, so clearing the app's data doesn't buy endless free games
 the used ids hashed, in `data/trials.json` (on hosting without a disk the list starts again after
 a restart). After the trial game, the results screen says so and points to Premium.
 
-**Unlocking in this prototype**: there's no payment yet. Set `PREMIUM_UNLOCK_CODE` on the server
-and testers can type that code in the Premium sheet. They get a signed pass that lasts a year.
-Once Google Play Billing is added, a verified purchase will issue the same pass (see below).
+**Getting Premium in this prototype**: there's no payment yet. Premium comes from
+[the admin and the accounts they hand out](#accounts-premium-for-the-people-you-choose), or from a
+tester's unlock code (`PREMIUM_UNLOCK_CODE`). Each gives the phone a signed pass that lasts a year.
+Once Google Play Billing is added, a verified purchase will issue the same kind of pass (see below).
+
+## Accounts: Premium for the people you choose
+
+Whoever runs the game server is its **admin**. Set `ADMIN_PASSWORD` on the server (8 characters
+or more), then in the game:
+
+1. Tap the **crown**, then **Admin sign-in** at the bottom of the Premium sheet, and type the
+   password. Your phone now has Premium, and the **Accounts** screen opens.
+2. Make an account: type who it's for ("Sam (nephew)"), pick when its Premium ends (no end date,
+   a week, a month, three months or a year) and tap **Create account**. You get a code like
+   `7KQ2-M9PX-HTAB-3WRD`. **Copy** puts the code and how to use it on the clipboard, ready to paste
+   into a message.
+3. They tap the crown in their game, type the code and tap **Sign in**. Premium is on for that
+   phone. They can use the same code on more phones; the list shows how often it was used and
+   when it was last played.
+4. Tap an account to rename it, change its end date, give it a **new code** (if the code got out:
+   the old one stops working, and so does Premium on phones signed in with it) or **remove** it
+   (Premium goes off on their phones the next time they open the game online).
+
+Later, the crown's **Manage accounts** button takes you back to the list. An admin session lasts
+30 days, then the game asks for the password again; your own Premium carries on. Changing
+`ADMIN_PASSWORD` signs out every admin session and the admin's Premium.
+
+How it's built:
+
+- **Codes check themselves.** A code is a random account id plus a signature made with the
+  server's secret (`ENTITLEMENT_SECRET`), in Crockford's base 32: case, spaces and dashes don't
+  matter, and O, I and L are read as 0, 1 and 1. Only this server can make codes, and guessing one
+  means guessing a 50-bit signature, at 5 tries a minute. Codes aren't stored anywhere: the list
+  works them out from the ids.
+- **The list** (names, end dates, removals, use) is in `accounts.json` in the data folder.
+- **The secret matters.** If `ENTITLEMENT_SECRET` changes (say the Render service is deleted and
+  made again), every code and pass stops working. Keep a copy of it somewhere safe.
+- **Hosting without a disk.** Render's free plan wipes the disk whenever the server restarts,
+  which is every time it wakes up. Codes and signed-in phones keep working anyway, and accounts
+  come back to the list as people use them: a signed-in phone's pass carries its account's name
+  and end date, so those come back too. What's lost is a **removal** (the removed code works
+  again) and any rename or new end date made since the phone last signed in. The Accounts screen
+  warns you when that's the case. For a list that lasts, give the server a disk: on Render that
+  needs the Starter plan ($7 a month) plus a 1 GB disk (about $0.25 a month), and the lines to
+  uncomment are in [`render.yaml`](../render.yaml). With Docker, mount a volume at `/data`.
 
 ## Run it
 
@@ -115,7 +157,7 @@ debugging port forwarding (`chrome://inspect` → Port forwarding).
 To turn on the AI quizmaster:
 
 ```bash
-OPENAI_API_KEY=sk-... PREMIUM_UNLOCK_CODE=letmein npm start
+OPENAI_API_KEY=sk-... ADMIN_PASSWORD='a long password' npm start
 ```
 
 | Variable | Default | Purpose |
@@ -129,9 +171,10 @@ OPENAI_API_KEY=sk-... PREMIUM_UNLOCK_CODE=letmein npm start
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Any OpenAI-compatible endpoint |
 | `FACT_CHECK` | on | `off` skips the second fact-checking pass (faster, cheaper, riskier) |
 | `STUDIO_VOICE` | on | `off` turns the AI voices off (the phone's voice reads instead) |
+| `ADMIN_PASSWORD` | none | Lets you sign in as the admin: Premium for you, and accounts to hand out (8+ characters) |
 | `PREMIUM_UNLOCK_CODE` | none | Lets testers unlock Premium with this code |
-| `ENTITLEMENT_SECRET` | generated | Signs premium passes and questions; otherwise one is kept in `data/secret.key` |
-| `DATA_DIR` | `data/` | Where the secret and player reports are kept |
+| `ENTITLEMENT_SECRET` | generated | Signs premium passes, account codes and questions; otherwise one is kept in `data/secret.key` |
+| `DATA_DIR` | `data/` | Where the secret, the account list, the trial list and player reports are kept |
 | `CORS_ORIGINS` | the Android app | Comma-separated pages on other origins allowed to call the API; defaults to the app's `https://localhost` |
 | `TRIALS_PER_IP_PER_DAY` | `3` | Free AI-voice games handed to any one connection a day (`0` turns the trial off) |
 | `TRUST_PROXY` | off | `1` behind a hosting service's proxy, so rate limits count each player, not the proxy |
@@ -185,8 +228,11 @@ Render, whose settings are already in [`render.yaml`](../render.yaml) at the top
 
 1. Sign in to [Render](https://render.com) with GitHub, and allow it to see this repository.
 2. **New → Blueprint**, pick this repository and the branch to deploy. Render reads `render.yaml`.
-3. When asked, paste your **OpenAI API key** into `OPENAI_API_KEY`, and choose a
-   `PREMIUM_UNLOCK_CODE` for testers (or leave it empty). `ENTITLEMENT_SECRET` is made for you.
+3. When asked, paste your **OpenAI API key** into `OPENAI_API_KEY`, choose an `ADMIN_PASSWORD`
+   (see [Accounts](#accounts-premium-for-the-people-you-choose)), and a `PREMIUM_UNLOCK_CODE` for
+   testers (or leave it empty). `ENTITLEMENT_SECRET` is made for you. If the service already
+   exists, add `ADMIN_PASSWORD` under the service's **Environment** instead: Render only asks for
+   these values when a Blueprint is first set up.
 4. Deploy. In the service's **Logs**, look for `Voice check: OK`.
 5. Copy the service's address (like `https://duel-of-wits.onrender.com`). In the app, tap the
    connection label at the top of the setup screen and type it in. Or build it into the app
@@ -195,7 +241,8 @@ Render, whose settings are already in [`render.yaml`](../render.yaml) at the top
 The **free** plan sleeps after 15 minutes without players and takes up to a minute to wake. The
 app copes: it shows "Waking the quizmaster…" and waits, or you can play offline straight away.
 The **Starter** plan ($7 a month) never sleeps. Reports go to the server's log, as the free plan's
-disk is wiped on every restart.
+disk is wiped on every restart. That wipe also empties the admin's account list (codes keep
+working): a disk fixes it, see [Accounts](#accounts-premium-for-the-people-you-choose).
 
 There's also a `Dockerfile` for hosts that run containers (Fly.io, Railway, Google Cloud Run…):
 set the same variables, and mount a volume at `/data` if you want reports kept on disk.
@@ -267,8 +314,9 @@ releasing on Google Play.
   - Run the closed test Google Play requires of new personal developer accounts (currently 12
     testers for 14 days).
 - **Phase 3, Premium.** Add Google Play Billing, for example through RevenueCat's Capacitor
-  plugin. Replace `/api/unlock` with an endpoint that checks the purchase token with Google and
-  then issues the same signed pass. Nothing else on the server needs to change. Add a privacy
+  plugin. Add an endpoint that checks the purchase token with Google and then issues the same
+  kind of signed pass that `/api/unlock` gives for an account code. Nothing else on the server
+  needs to change; admin accounts can stay for family, friends and testers. Add a privacy
   policy (the app uses the microphone) and fill in Play's data-safety form.
 
 ## Project layout
@@ -290,7 +338,8 @@ js/app.js             the screens, wiring the engine to the voice, the server an
 server.js             zero-dependency server: static files plus the API
 ai.js                 OpenAI calls: questions, fact-check, judge, transcription
 studio.js             the quizmasters' voices, through the Realtime API, with the word-for-word check
-entitlements.js       signed premium passes, game tickets and question signatures
+entitlements.js       signed premium passes, game tickets, question signatures and the free-trial list
+accounts.js           the admin's Premium accounts: self-checking codes and the account list
 Dockerfile            the server as a container
 ../render.yaml        one-click hosting on Render
 assets/               logo, favicon, app icons, social preview image
@@ -304,7 +353,7 @@ mobile/               the Android app (Capacitor): build script, native bridge, 
 npm test
 ```
 
-There are 52 tests here, plus 11 for the Android app's native bridge (`cd mobile && npm test`).
+There are 60 tests here, plus 11 for the Android app's native bridge (`cd mobile && npm test`).
 They cover:
 
 - **The rules engine:** the buzzers opening halfway (after any lead-in) or at the end, the
@@ -318,6 +367,9 @@ They cover:
   signatures, premium gating, fallbacks, rate limits, reports and calls from the app; a voice per
   quizmaster, game tickets, the one free AI-voice game per phone, the word-for-word check, and a
   broken voice set-up caught at start-up.
+- **Accounts and the admin:** codes that survive sloppy typing but not forgery, end dates, new
+  codes, removal, the admin password and its rate limit, sessions that end when the password
+  changes, pass renewal, and accounts that outlive a wiped disk.
 - **The line to the server:** waiting for a sleeping server, giving up on a down one, a wrong
   address, no internet, and playing offline instead.
 - **The native bridge, against stand-in plugins:** hearing an answer, listening through silence,
