@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name">Charge Tether</string>
+    <string name="tagline">Keeps this phone on its charger. Unplug it and you have 5 minutes before it gently chimes and locks, unless you\'re away from home.</string>
+
+    <!-- Main screen -->
+    <string name="arm">Arm</string>
+    <string name="disarm">Turn off (PIN)</string>
+    <string name="extend">5 more minutes (PIN)</string>
+    <string name="extend_title">Enter PIN for 5 more minutes</string>
+    <string name="disarm_title">Enter PIN to turn the tether off</string>
+    <string name="setup">Setup</string>
+    <string name="change_pin">Set or change PIN</string>
+    <string name="test_chime">Play the chime</string>
+    <string name="main_footnote">Any charger counts: mains, USB or wireless. When the phone locks, plugging it in unlocks it straight away. The PIN gives 5 more minutes, and entering it again adds 5 more each time. Emergency calls are always available from the lock screen.</string>
+
+    <string name="status_off">Off</string>
+    <string name="status_off_detail">Tap Arm to start the tether.</string>
+    <string name="status_tethered">Tethered: plugged in</string>
+    <string name="status_tethered_detail">If you unplug the phone, you\'ll have 5 minutes to plug it back in.</string>
+    <string name="status_grace">Unplugged: locks in %1$s</string>
+    <string name="status_grace_detail">Plug in to stay unlocked, or enter the PIN for 5 more minutes.</string>
+    <string name="status_locked">Locked</string>
+    <string name="status_locked_detail">Plug in to unlock, or enter the PIN for 5 more minutes.</string>
+    <string name="status_away">Paused: away from home</string>
+    <string name="status_away_detail">%1$s from home. The tether starts again when the phone comes back within 50 m.</string>
+    <string name="status_away_detail_nodistance">The tether starts again when the phone comes back within 50 m of home.</string>
+    <string name="status_location_unavailable">Location is unavailable, so leaving home won\'t pause the tether.</string>
+    <string name="distance_m">%1$d m</string>
+    <string name="distance_km">%1$.1f km</string>
+
+    <string name="grant">Grant</string>
+    <string name="set">Set</string>
+    <string name="enable">Enable</string>
+    <string name="allow">Allow</string>
+    <string name="save">Save</string>
+    <string name="set_here">Set here</string>
+
+    <string name="check_pin">PIN</string>
+    <string name="check_pin_ok">Set</string>
+    <string name="check_pin_detail">Gives 5 more minutes, and turns the tether off</string>
+    <string name="check_admin">Screen lock (device admin)</string>
+    <string name="check_admin_ok">Enabled</string>
+    <string name="check_admin_detail">Lets the app lock the phone when time runs out</string>
+    <string name="check_notifications">Notifications</string>
+    <string name="check_notifications_ok">Allowed</string>
+    <string name="check_notifications_detail">Needed for the countdown and the PIN screen</string>
+    <string name="check_fullscreen">Full-screen alerts</string>
+    <string name="check_fullscreen_ok">Allowed</string>
+    <string name="check_fullscreen_detail">Puts the PIN pad over the lock screen</string>
+    <string name="check_battery">Unrestricted battery</string>
+    <string name="check_battery_ok">Allowed</string>
+    <string name="check_battery_detail">Recommended: stops the phone from killing the tether</string>
+    <string name="check_location">Location: allow all the time</string>
+    <string name="check_location_ok">Allowed</string>
+    <string name="check_location_detail">Optional: pauses the tether when the phone is more than 50 m from home</string>
+    <string name="check_location_need_always">Choose \"Allow all the time\" so the phone can tell when it leaves home</string>
+    <string name="check_home">Home</string>
+    <string name="check_home_ok" tools:ignore="PluralsCandidate">Set (to within %1$d m). Paused beyond %2$d m.</string>
+    <string name="check_home_detail">Optional: stand at home and tap Set here</string>
+    <string name="location_always_hint">On the next screen, choose \"Allow all the time\".</string>
+
+    <string name="home_disarm_first">Turn the tether off before changing home.</string>
+    <string name="home_finding">Finding…</string>
+    <string name="home_finding_accuracy">±%1$d m…</string>
+    <string name="home_failed">Couldn\'t get a location. Check location is on, and try near a window.</string>
+    <string name="home_set">Home set, accurate to %1$d m.</string>
+    <string name="home_set_rough">Home set, but only accurate to %1$d m. For a better fix, try again near a window or outside.</string>
+
+    <!-- PIN -->
+    <string name="pin_hint">PIN</string>
+    <string name="pin_current_title">Enter current PIN</string>
+    <string name="pin_new_title">New PIN</string>
+    <string name="pin_new_message" tools:ignore="PluralsCandidate">%1$d to %2$d digits.</string>
+    <string name="pin_new_hint">New PIN</string>
+    <string name="pin_confirm_hint">Repeat new PIN</string>
+    <string name="pin_invalid" tools:ignore="PluralsCandidate">The PIN must be %1$d to %2$d digits.</string>
+    <string name="pin_mismatch">The PINs don\'t match.</string>
+    <string name="pin_saved">PIN saved.</string>
+    <plurals name="pin_wrong">
+        <item quantity="one">Wrong PIN. %1$d try left before a short wait.</item>
+        <item quantity="other">Wrong PIN. %1$d tries left before a short wait.</item>
+    </plurals>
+    <string name="pin_locked">Too many wrong PINs. Try again in %1$d s.</string>
+
+    <!-- Lock screen -->
+    <string name="lock_title">Time to plug in</string>
+    <string name="lock_subtitle">Plug the phone into its charger to unlock it, or enter the PIN for 5 more minutes.</string>
+    <string name="lock_notif_text">Plug in to unlock, or enter the PIN for 5 more minutes.</string>
+    <string name="lock_enter_pin">Enter PIN</string>
+    <string name="key_clear">C</string>
+    <string name="key_ok">OK</string>
+
+    <!-- Notifications -->
+    <string name="channel_monitor">Tether status</string>
+    <string name="channel_lock">Locked</string>
+    <string name="channel_info">Reminders</string>
+    <string name="notif_starting">Starting…</string>
+    <string name="notif_tethered">Tethered: plugged in</string>
+    <string name="notif_grace">Unplugged: plug in before it locks</string>
+    <string name="notif_locked">Locked: plug in or enter the PIN</string>
+    <string name="notif_away">Paused: away from home</string>
+    <string name="warn_title">1 minute left</string>
+    <string name="warn_text">Plug the phone in to keep using it, or enter the PIN in the app for 5 more minutes.</string>
+    <string name="notif_stopped_title">Charge Tether stopped</string>
+    <string name="notif_stopped_text">The tether couldn\'t start. Open the app and tap Arm.</string>
+
+    <!-- Device admin -->
+    <string name="admin_explanation">Charge Tether uses this only to lock the screen when the grace period runs out. It can\'t read your data or wipe the phone.</string>
+    <string name="admin_disable_warning">Charge Tether won\'t be able to lock the phone when the grace period runs out.</string>
+</resources>

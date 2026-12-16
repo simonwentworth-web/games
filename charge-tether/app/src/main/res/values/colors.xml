@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#00695C</color>
+    <color name="ok">#2E7D32</color>
+    <color name="warn">#E65100</color>
+    <color name="bad">#C62828</color>
+    <color name="lock_bg">#004D40</color>
+    <color name="lock_key">#00796B</color>
+    <color name="lock_text_soft">#CCE8E4</color>
+    <color name="white">#FFFFFF</color>
+</resources>

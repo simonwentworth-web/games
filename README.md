@@ -14,4 +14,4 @@ folder with its own README, and runs as a plain static site.
 
 | Project | What it is |
 | --- | --- |
-| [Tag Tether](tag-tether/) | An Android app (Kotlin) that sounds a siren and locks the phone if it's separated from your Tile tag, with a PIN to disarm and a calibration screen. Unlike the games above, it's an Android project, not a static site. |
+| [Charge Tether](charge-tether/) | An Android app (Kotlin) that keeps a phone on its charger at home: unplug it and after 5 minutes it chimes and locks until it's plugged back in or a PIN buys 5 more minutes. It pauses when the phone is more than 50 m from home. Unlike the games above, it's an Android project, not a static site. |
