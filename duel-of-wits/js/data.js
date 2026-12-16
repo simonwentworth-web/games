@@ -66,6 +66,11 @@
   const COUNTS = [5, 10, 15, 20, 30, 50];
   const ANSWER_SECONDS = [5, 7, 10];
   const HANDICAP_SECONDS = [1, 2, 3];
+  // When the buzzers open during a question: halfway through it, or once it has been read.
+  const BUZZ_FROM = [
+    { id: 'half', name: 'Halfway' },
+    { id: 'end', name: 'At the end' }
+  ];
   const MAX_CUSTOM_TOPIC_LENGTH = 40;
   const MAX_TEAM_NAME_LENGTH = 18;
 
@@ -249,7 +254,7 @@
     free: {
       maxQuestions: 10,
       maxCustomTopics: 0,
-      studioVoice: true, // every quizmaster speaks with an AI voice when the server is reachable
+      studioVoice: false, // the AI quizmaster writes and judges for free; its AI voice is premium (one free trial game)
       aiHearing: false,
       handicap: false
     },
@@ -264,6 +269,7 @@
 
   // Shown on the upgrade sheet.
   const PREMIUM_FEATURES = [
+    { icon: '🎙️', title: 'AI voices', text: 'Every quizmaster speaks in their own AI voice, with an accent and attitude to match. Free players get one game with the voices to try them.' },
     { icon: '🎭', title: 'All 7 quizmasters', text: 'Dame Frost, Captain Blaze, Circuit, Roxy Rocket and Granny Gumdrop join Max and Professor Hoot.' },
     { icon: '👂', title: 'Sharper hearing', text: 'AI transcription that copes better with names, places and noisy rooms.' },
     { icon: '🗂️', title: 'Every topic + your own', text: '10 more topics, plus up to 3 custom topics of your choice (“dinosaurs”, “90s pop”…).' },
@@ -283,7 +289,7 @@
     answerSec: 7,
     steals: true,
     penalty: true,
-    showText: true,
+    buzzFrom: 'half',
     voice: 'studio', // 'studio' (AI voice when online) | 'device' (the phone's own voice)
     hearing: 'device', // 'device' | 'ai'
     handicapTeam: -1, // index of the team whose buzzer unlocks late, -1 for none
@@ -317,10 +323,10 @@
 
   /**
    * Validate settings from the UI or a request. Anything unknown falls back to a default, and
-   * premium-only choices are downgraded when `premium` is false. Returns
-   * { settings, downgraded: [what was changed] }.
+   * premium-only choices are downgraded when `premium` is false. `opts.trial` lets a free player
+   * keep the AI voice for their one trial game. Returns { settings, downgraded: [what was changed] }.
    */
-  function sanitizeSettings(raw, premium) {
+  function sanitizeSettings(raw, premium, opts) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const tier = premium ? TIERS.premium : TIERS.free;
     const out = {};
@@ -381,12 +387,13 @@
     const answerSec = Number(src.answerSec);
     out.answerSec = ANSWER_SECONDS.includes(answerSec) ? answerSec : DEFAULT_SETTINGS.answerSec;
 
-    for (const key of ['steals', 'penalty', 'showText']) {
+    for (const key of ['steals', 'penalty']) {
       out[key] = typeof src[key] === 'boolean' ? src[key] : DEFAULT_SETTINGS[key];
     }
+    out.buzzFrom = BUZZ_FROM.some((b) => b.id === src.buzzFrom) ? src.buzzFrom : DEFAULT_SETTINGS.buzzFrom;
 
     out.voice = src.voice === 'device' ? 'device' : 'studio';
-    if (out.voice === 'studio' && !tier.studioVoice) {
+    if (out.voice === 'studio' && !tier.studioVoice && !(opts && opts.trial)) {
       out.voice = 'device';
       downgraded.push('studio voice');
     }
@@ -484,6 +491,7 @@
     COUNTS,
     ANSWER_SECONDS,
     HANDICAP_SECONDS,
+    BUZZ_FROM,
     MAX_CUSTOM_TOPIC_LENGTH,
     MAX_TEAM_NAME_LENGTH,
     PERSONALITIES,

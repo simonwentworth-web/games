@@ -53,6 +53,11 @@
     locked() {
       tone(140, 0, 0.12, { type: 'square', gain: 0.08 });
     },
+    open() {
+      // The buzzers just opened: a soft, high ping that sits under the quizmaster's voice.
+      tone(1319, 0, 0.09, { type: 'sine', gain: 0.06 });
+      tone(1760, 0.07, 0.14, { type: 'sine', gain: 0.05 });
+    },
     tick() {
       tone(1200, 0, 0.04, { type: 'square', gain: 0.05 });
     },

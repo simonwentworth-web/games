@@ -73,6 +73,26 @@
     }
   };
 
+  /**
+   * A random id for this installation of the game, so the server can give each phone one free
+   * game with the AI voice. It identifies nothing else: no name, account or device details.
+   */
+  function installId() {
+    const KEY = 'duel.install';
+    try {
+      let id = localStorage.getItem(KEY);
+      if (!id || !/^[A-Za-z0-9-]{16,64}$/.test(id)) {
+        const bytes = new Uint8Array(16);
+        root.crypto.getRandomValues(bytes);
+        id = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+        localStorage.setItem(KEY, id);
+      }
+      return id;
+    } catch (_) {
+      return '';
+    }
+  }
+
   function headers(json) {
     const h = {};
     if (json) h['Content-Type'] = 'application/json';
@@ -155,11 +175,16 @@
       localStorage.removeItem(PASS_KEY);
     },
 
-    /** Questions for a game: from the server if there is one, otherwise the built-in bank. */
-    async questions(settings, avoid, useServer) {
+    /**
+     * Questions for a game: from the server if there is one, otherwise the built-in bank.
+     * `extra.trial` asks for this phone's one free game with the AI voice.
+     */
+    async questions(settings, avoid, useServer, extra) {
       if (useServer) {
+        const body = { settings, avoid };
+        if (extra && extra.trial) Object.assign(body, { trial: true, install: installId() });
         try {
-          return await call('api/questions', { method: 'POST', headers: headers(true), body: JSON.stringify({ settings, avoid }) }, 90000);
+          return await call('api/questions', { method: 'POST', headers: headers(true), body: JSON.stringify(body) }, 90000);
         } catch (err) {
           if (err.status === 422 || err.status === 429) throw err;
           // Server unreachable: fall through to the bank.

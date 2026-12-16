@@ -56,6 +56,11 @@ async function load({ native = true, runs = [], permission = 'granted', speak } 
       stop() {
         calls.ttsStop++;
         return Promise.resolve();
+      },
+      addListener(name, fn) {
+        calls.listeners = calls.listeners || {};
+        calls.listeners[name] = fn;
+        return Promise.resolve({ remove() {} });
       }
     },
     SpeechRecognition: {
@@ -164,6 +169,19 @@ test('speaking: finishes when the voice does, survives a failure, and can be cut
   N.stopSpeaking();
   assert.equal(await pending, true);
   assert.ok(calls.ttsStop >= 1);
+});
+
+test('speaking: reports each word as the phone starts it, so the buzzers can open halfway', async () => {
+  let release;
+  const { N, calls } = await load({ speak: () => new Promise((r) => (release = r)) });
+  const words = [];
+  const pending = N.speak('Question 1. What is the capital of France?', { onWord: (i) => words.push(i) });
+  calls.listeners.onRangeStart({ start: 0, end: 8, spokenWord: 'Question' });
+  calls.listeners.onRangeStart({ start: 21, end: 23, spokenWord: 'is' });
+  release();
+  assert.equal(await pending, true);
+  calls.listeners.onRangeStart({ start: 30, end: 37, spokenWord: 'capital' }); // after it finished: ignored
+  assert.deepEqual(words, [0, 21]);
 });
 
 test('keep-awake and haptics go to the plugins', async () => {

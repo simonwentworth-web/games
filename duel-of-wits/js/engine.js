@@ -6,6 +6,11 @@
  * list of effects for the UI to carry out (speak this, listen to that team, ask the judge, start a
  * timer…). Every effect that reports back carries an id; replies with an out-of-date id are
  * ignored, so a pause or an interruption can never be overtaken by a late callback.
+ *
+ * Questions are only ever spoken. The buzzers stay shut for the first part of each one: the
+ * 'speak' effect for a question carries `openAt`, the fraction of the spoken line after which
+ * they open (halfway through the question itself), and the UI reports back with 'buzzersOpen'
+ * when the voice gets there. Buzz too soon and that team's buzzer locks for a moment.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./data.js'), require('./judge.js'));
@@ -16,8 +21,12 @@
   const DEFAULT_TIMING = {
     buzzWindowMs: 12000, // after the question is read, how long either team has to buzz
     stealWindowMs: 7000, // after a wrong answer, how long the other team has to buzz
-    graceMs: 4000 // extra time before we stop waiting for the speech recogniser
+    graceMs: 4000, // extra time before we stop waiting for the speech recogniser
+    earlyLockMs: 1200 // buzz before the buzzers open and yours stays locked this long
   };
+
+  /** Letters and digits: a rough measure of how long a stretch of text takes to say. */
+  const sayLength = (text) => (String(text || '').match(/[\p{L}\p{N}]/gu) || []).length;
 
   function createEngine(opts) {
     const settings = opts.settings;
@@ -36,9 +45,12 @@
       buzzed: -1,
       steal: false, // is the current 'open' window a steal?
       afterVerdict: 'next',
-      questionAt: 0,
+      open: false, // can anyone buzz yet? (shut for the first part of each question)
+      openedAt: 0,
+      early: [0, 0], // per team: locked until this time for buzzing too soon
       deadline: 0,
       line: '',
+      lineKind: '',
       lastRuling: null,
       pending: null // a verdict that arrived while paused
     };
@@ -77,12 +89,13 @@
       return D.fillLine(D.pick(persona.lines[kind], rng), vars(extra));
     }
 
-    function say(text, kind) {
+    function say(text, kind, extra) {
       const id = nextId();
       expect.speech = id;
-      lastSpeech = { text, kind };
+      lastSpeech = { text, kind, extra };
       state.line = text;
-      fx.push({ type: 'speak', id, text, kind });
+      state.lineKind = kind;
+      fx.push(Object.assign({ type: 'speak', id, text, kind }, extra));
     }
 
     function timer(name, ms) {
@@ -104,13 +117,51 @@
       return lead + (last ? 'Final question. ' : `Question ${i + 1}. `) + questions[i].q;
     }
 
+    /**
+     * Where in the spoken line the buzzers open, as a fraction of it: after the lead-in, the
+     * question number and the first half of the question. Null when they open at the end.
+     */
+    function openPoint(i) {
+      if (settings.buzzFrom === 'end') return null;
+      const text = spokenQuestion(i);
+      const total = sayLength(text);
+      const q = sayLength(questions[i].q);
+      if (!total || !q) return null;
+      return Math.min(0.95, (total - q + q / 2) / total);
+    }
+
+    function askQuestion() {
+      state.open = false;
+      state.openedAt = 0;
+      state.early = [0, 0];
+      state.questionAt = now;
+      const openAt = openPoint(state.index);
+      say(spokenQuestion(state.index), 'question', openAt == null ? null : { openAt });
+    }
+
+    function openBuzzers() {
+      if (state.open) return;
+      state.open = true;
+      state.openedAt = now;
+      fx.push({ type: 'sfx', name: 'open' });
+    }
+
+    function earlyLeft(team) {
+      return Math.max(0, state.early[team] - now);
+    }
+
     function canSteal(team) {
       return settings.steals && !state.attempts.includes(other(team));
     }
 
+    /** The head start counts from the moment the buzzers open. */
     function handicapLeft(team) {
-      if (settings.handicapTeam !== team || state.attempts.length || !['reading', 'open'].includes(state.phase)) return 0;
-      return Math.max(0, state.questionAt + settings.handicapSec * 1000 - now);
+      if (settings.handicapTeam !== team || state.attempts.length || !state.open || !['reading', 'open'].includes(state.phase)) return 0;
+      return Math.max(0, state.openedAt + settings.handicapSec * 1000 - now);
+    }
+
+    function buzzable() {
+      return !state.paused && ['reading', 'open'].includes(state.phase) && state.open;
     }
 
     // ---------- phases ----------
@@ -126,14 +177,14 @@
       state.steal = false;
       state.lastRuling = null;
       state.phase = 'reading';
-      state.questionAt = now;
-      say(spokenQuestion(i), 'question');
+      askQuestion();
       if (i + 1 < questions.length) fx.push({ type: 'prefetch', text: spokenQuestion(i + 1) });
     }
 
     function enterOpen(steal) {
       state.phase = 'open';
       state.steal = steal;
+      openBuzzers();
       timer('window', steal ? timing.stealWindowMs : timing.buzzWindowMs);
     }
 
@@ -249,8 +300,7 @@
         state.paused = false;
         switch (state.phase) {
           case 'reading':
-            state.questionAt = now;
-            say(spokenQuestion(state.index), 'question');
+            askQuestion(); // from the top, buzzers shut again
             break;
           case 'open':
             timer('window', state.steal ? timing.stealWindowMs : timing.buzzWindowMs);
@@ -266,7 +316,7 @@
             }
             break;
           default:
-            if (lastSpeech) say(lastSpeech.text, lastSpeech.kind);
+            if (lastSpeech) say(lastSpeech.text, lastSpeech.kind, lastSpeech.extra);
         }
       },
 
@@ -274,11 +324,24 @@
         const team = e.team;
         if (state.paused || !['reading', 'open'].includes(state.phase) || (team !== 0 && team !== 1)) return;
         if (state.attempts.includes(team)) return;
-        if (handicapLeft(team) > 0) {
-          fx.push({ type: 'locked', team, ms: handicapLeft(team) });
+        if (!state.open) {
+          // Too soon: the buzzers aren't open yet. Lock this team for a moment, so hammering the
+          // buzzer through the question doesn't pay.
+          state.early[team] = now + timing.earlyLockMs;
+          fx.push({ type: 'early', team, ms: timing.earlyLockMs });
+          return;
+        }
+        const wait = Math.max(handicapLeft(team), earlyLeft(team));
+        if (wait > 0) {
+          fx.push({ type: 'locked', team, ms: wait });
           return;
         }
         enterAnswering(team);
+      },
+
+      buzzersOpen(e) {
+        if (!e.id || e.id !== expect.speech || state.paused || state.phase !== 'reading' || settings.buzzFrom === 'end') return;
+        openBuzzers();
       },
 
       speechDone(e) {
@@ -361,12 +424,19 @@
 
     function canBuzz(team, at) {
       now = at != null ? at : Date.now();
-      return !state.paused && ['reading', 'open'].includes(state.phase) && !state.attempts.includes(team) && handicapLeft(team) === 0;
+      return buzzable() && !state.attempts.includes(team) && handicapLeft(team) === 0 && earlyLeft(team) === 0;
     }
 
+    /** How long this team's buzzer stays locked once the buzzers are open (head start or a too-soon buzz). */
     function lockedFor(team, at) {
       now = at != null ? at : Date.now();
-      return handicapLeft(team);
+      return Math.max(handicapLeft(team), earlyLeft(team));
+    }
+
+    /** How long this team is locked out for buzzing too soon. */
+    function earlyFor(team, at) {
+      now = at != null ? at : Date.now();
+      return earlyLeft(team);
     }
 
     function view() {
@@ -380,7 +450,9 @@
         attempts: state.attempts.slice(),
         steal: state.steal,
         deadline: state.deadline,
+        open: ['reading', 'open'].includes(state.phase) && state.open,
         line: state.line,
+        lineKind: state.lineKind,
         heard: state.heard || '',
         scores: scores(),
         lastRuling: state.lastRuling == null ? null : Object.assign({ index: state.lastRuling }, history[state.lastRuling])
@@ -403,7 +475,7 @@
       Object.assign(timing, t);
     }
 
-    return { dispatch, view, scores, canBuzz, lockedFor, recap, setTiming, history: () => history.slice(), settings, teams, persona, questions };
+    return { dispatch, view, scores, canBuzz, lockedFor, earlyFor, recap, setTiming, history: () => history.slice(), settings, teams, persona, questions };
   }
 
   return { createEngine, DEFAULT_TIMING };

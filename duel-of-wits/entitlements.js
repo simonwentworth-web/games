@@ -5,6 +5,8 @@
  * code; later, a verified Google Play purchase). Questions the server sends out are signed too,
  * so the judge endpoint only rules on real quiz questions and can't be used as a free
  * general-purpose AI, and each game gets a ticket for the quizmaster's voice.
+ *
+ * The AI voice is premium, but every phone gets one free game with it: createTrials keeps track.
  */
 'use strict';
 
@@ -104,4 +106,69 @@ function createEntitlements(secret) {
   return { issuePass, checkPass, signQuestion, checkQuestion, issueTicket, checkTicket, codeMatches };
 }
 
-module.exports = { createEntitlements, loadSecret };
+/**
+ * Free trials of the AI voice: one game per installation of the app (a random id the app makes
+ * for itself), and only a few a day from any one connection, so clearing the app's data doesn't
+ * buy endless free games. Install ids are stored hashed, in trials.json in the data folder. That
+ * is best effort: on hosting without a disk the list starts again after a restart.
+ */
+function createTrials(dataDir, options) {
+  const o = Object.assign({ perIpPerDay: 3, maxInstalls: 200000, now: () => Date.now(), log: console }, options);
+  const file = dataDir ? path.join(dataDir, 'trials.json') : null;
+  const installs = new Map(); // hashed install id -> when its trial was used
+  const byIp = new Map(); // `${day}:${ip}` -> trials given today
+  let writing = false;
+  let dirty = false;
+
+  if (file) {
+    try {
+      const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+      for (const [k, t] of Array.isArray(saved.installs) ? saved.installs : []) if (typeof k === 'string') installs.set(k, Number(t) || 0);
+    } catch (_) {
+      /* none yet */
+    }
+  }
+
+  function persist() {
+    if (!file) return;
+    if (writing) {
+      dirty = true;
+      return;
+    }
+    writing = true;
+    dirty = false;
+    const data = JSON.stringify({ installs: Array.from(installs) });
+    fs.promises
+      .mkdir(path.dirname(file), { recursive: true })
+      .then(() => fs.promises.writeFile(file, data))
+      .catch((err) => o.log.warn('[trials] could not save:', err.message))
+      .finally(() => {
+        writing = false;
+        if (dirty) persist();
+      });
+  }
+
+  const hash = (install) => crypto.createHash('sha256').update('trial:' + install).digest('base64url').slice(0, 22);
+  const valid = (install) => typeof install === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(install);
+
+  /** 'ok' (the trial is now used), 'used' (this install had it), 'busy' (too many from this connection today) or 'invalid'. */
+  function claim(install, ip) {
+    if (!valid(install)) return 'invalid';
+    const key = hash(install);
+    if (installs.has(key)) return 'used';
+    const day = Math.floor(o.now() / 86400000);
+    const ipKey = `${day}:${ip}`;
+    const given = byIp.get(ipKey) || 0;
+    if (given >= o.perIpPerDay) return 'busy';
+    byIp.set(ipKey, given + 1);
+    for (const k of byIp.keys()) if (!k.startsWith(day + ':')) byIp.delete(k);
+    installs.set(key, o.now());
+    while (installs.size > o.maxInstalls) installs.delete(installs.keys().next().value);
+    persist();
+    return 'ok';
+  }
+
+  return { claim, used: (install) => valid(install) && installs.has(hash(install)) };
+}
+
+module.exports = { createEntitlements, loadSecret, createTrials };

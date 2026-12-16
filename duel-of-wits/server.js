@@ -20,7 +20,7 @@ const J = require('./js/judge.js');
 const { pickFromBank } = require('./js/bank.js');
 const { createAI } = require('./ai.js');
 const { createStudio } = require('./studio.js');
-const { createEntitlements, loadSecret } = require('./entitlements.js');
+const { createEntitlements, loadSecret, createTrials } = require('./entitlements.js');
 
 const ROOT = __dirname;
 const PUBLIC_DIRS = new Set(['assets', 'css', 'js']);
@@ -60,6 +60,7 @@ function createServer(options) {
       // address has to come from X-Forwarded-For. Only turn this on behind a proxy you trust.
       trustProxy: /^(1|true|yes)$/i.test(process.env.TRUST_PROXY || ''),
       limits: { questions: 6, judge: 40, tts: 90, sample: 12, transcribe: 30, unlock: 5, report: 10 }, // per client per minute
+      trialsPerIpPerDay: process.env.TRIALS_PER_IP_PER_DAY ? Math.max(0, Number(process.env.TRIALS_PER_IP_PER_DAY) || 0) : 3, // free AI-voice games handed to one connection a day
       fetch: globalThis.fetch,
       WebSocket: globalThis.WebSocket,
       log: console
@@ -71,6 +72,7 @@ function createServer(options) {
   let voiceStatus = studio ? 'unchecked' : 'off'; // 'ok' or 'failed' after the start-up check
   const ticketUse = new Map(); // game ticket id -> lines spoken
   const passes = createEntitlements(loadSecret(opts.secret, opts.dataDir));
+  const trials = createTrials(opts.dataDir, { perIpPerDay: opts.trialsPerIpPerDay, log: opts.log });
   const hits = new Map(); // `${bucket}:${ip}` -> recent timestamps
 
   // ---------- plumbing ----------
@@ -209,7 +211,10 @@ function createServer(options) {
     }
     if (!allow(req, 'questions')) return sendJson(res, 429, { error: 'Too many new games from here. Try again in a minute.' });
     const premium = isPremium(req);
-    const { settings, downgraded } = D.sanitizeSettings(body.settings, premium);
+    const voiceUp = !!studio && voiceStatus !== 'failed';
+    // A free player can ask for their one free game with the AI voice.
+    const wantsTrial = !premium && voiceUp && body.trial === true;
+    const { settings, downgraded } = D.sanitizeSettings(body.settings, premium, { trial: wantsTrial });
     const avoid = (Array.isArray(body.avoid) ? body.avoid : []).map((a) => D.cleanText(a, 60)).filter(Boolean).slice(-AVOID_LIMIT);
     const slots = D.planSlots(settings);
 
@@ -232,8 +237,22 @@ function createServer(options) {
       questions = questions.concat(pickFromBank(settings, slots.slice(questions.length), used));
     }
     const source = questions.every((q) => q.source === 'ai') ? 'ai' : questions.some((q) => q.source === 'ai') ? 'mixed' : 'bank';
-    const ticket = studio ? passes.issueTicket({ p: settings.personality, n: settings.count }) : '';
-    sendJson(res, 200, { settings, downgraded, intro, notice, source, ticket, questions: questions.slice(0, settings.count).map(publicQuestion) });
+
+    // The AI voice: premium games, or a free player's one trial game. The trial is only used up
+    // once the game is ready to go.
+    let voice = 'none';
+    let trialRefused;
+    if (premium && studio) voice = 'premium';
+    else if (wantsTrial && settings.voice === 'studio') {
+      const result = trials.claim(String(body.install || ''), clientIp(req));
+      if (result === 'ok') voice = 'trial';
+      else {
+        trialRefused = result;
+        settings.voice = 'device';
+      }
+    }
+    const ticket = voice !== 'none' ? passes.issueTicket({ p: settings.personality, n: settings.count, v: voice }) : '';
+    sendJson(res, 200, { settings, downgraded, intro, notice, source, voice, trialRefused, ticket, questions: questions.slice(0, settings.count).map(publicQuestion) });
   }
 
   // ---------- judging ----------

@@ -19,6 +19,7 @@
   const SR = N ? null : root.SpeechRecognition || root.webkitSpeechRecognition || null;
   const LANG = /^en\b/i.test(navigator.language || '') ? navigator.language : 'en-GB';
   let voices = [];
+  let voiceBroken = false; // the browser's voice failed to speak (no voices installed, say)
 
   function refreshVoices() {
     if (synth) voices = synth.getVoices() || [];
@@ -50,7 +51,65 @@
     return 700 + (words * 400) / (rate || 1);
   }
 
-  function speakDevice(text, persona) {
+  /**
+   * Calls `onOpen` once, when the voice has got `openAt` of the way through the line (a fraction,
+   * measured in letters): the moment the buzzers open. Engines that report each word as they say
+   * it are followed word by word; otherwise the time is estimated from the line's length.
+   */
+  function createOpener(text, opts) {
+    const at = opts && typeof opts.openAt === 'number' && typeof opts.onOpen === 'function' ? opts.openAt : null;
+    let fired = at == null;
+    let timer = 0;
+    let wordsSeen = false;
+    // Where `openAt` falls as a character position, counting letters as the engine does.
+    let threshold = 0;
+    if (at != null) {
+      const want = at * (String(text).match(/[\p{L}\p{N}]/gu) || []).length;
+      let n = 0;
+      threshold = text.length;
+      for (let i = 0; i < text.length; i++) {
+        if (/[\p{L}\p{N}]/u.test(text[i]) && ++n >= want) {
+          threshold = i;
+          break;
+        }
+      }
+    }
+    const fire = () => {
+      if (fired) return;
+      fired = true;
+      clearTimeout(timer);
+      opts.onOpen();
+    };
+    return {
+      at: at == null ? 1 : at,
+      fire,
+      /** The engine reports it is starting to say the character at `index`. */
+      word(index) {
+        wordsSeen = true;
+        if (!fired && index >= threshold) fire();
+      },
+      /** Estimate from the time: the voice started now and takes about `totalMs`. */
+      estimate(totalMs, unlessWords) {
+        if (fired) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (!(unlessWords && wordsSeen)) fire();
+        }, Math.max(0, at * totalMs));
+      },
+      /** Exact: the voice gets there in `delayMs`. */
+      exact(delayMs) {
+        if (fired) return;
+        clearTimeout(timer);
+        timer = setTimeout(fire, Math.max(0, delayMs));
+      },
+      cancel() {
+        fired = true;
+        clearTimeout(timer);
+      }
+    };
+  }
+
+  function speakDevice(text, persona, opener) {
     return new Promise((resolve) => {
       let done = false;
       const finish = () => {
@@ -60,15 +119,20 @@
         resolve();
       };
       const watch = setTimeout(finish, estimateMs(text, persona.device.rate) + 4000);
+      // The words this engine reports, if any, take over from the estimate as soon as they arrive.
+      const spoken = estimateMs(text, persona.device.rate) - 700;
       if (N && N.canSpeak()) {
-        N.speak(text, { lang: LANG, pitch: persona.device.pitch, rate: persona.device.rate }).then((ok) => {
+        opener.estimate(spoken + 300, true);
+        N.speak(text, { lang: LANG, pitch: persona.device.pitch, rate: persona.device.rate, onWord: (i) => opener.word(i) }).then((ok) => {
           if (ok || done) return finish();
-          // The phone couldn't say it: give the players time to read it instead.
+          // The phone couldn't say it: give the players time to take it in instead.
           clearTimeout(watch);
+          opener.estimate(estimateMs(text, 1) - 700);
           setTimeout(finish, estimateMs(text, 1));
         });
         active = {
           stop() {
+            opener.cancel();
             finish();
             N.stopSpeaking();
           }
@@ -76,10 +140,17 @@
         return;
       }
       if (!synth) {
-        // No voice on this device: give the players time to read instead.
+        // No voice on this device: give the players time to take it in instead.
         clearTimeout(watch);
+        opener.estimate(estimateMs(text, 1) - 700);
         const t = setTimeout(finish, estimateMs(text, 1));
-        active = { stop: () => { clearTimeout(t); finish(); } };
+        active = {
+          stop: () => {
+            opener.cancel();
+            clearTimeout(t);
+            finish();
+          }
+        };
         return;
       }
       const u = new SpeechSynthesisUtterance(text);
@@ -90,15 +161,34 @@
       } else u.lang = LANG;
       u.pitch = persona.device.pitch;
       u.rate = persona.device.rate;
+      u.onstart = () => {
+        voiceBroken = false;
+        opener.estimate(spoken, true);
+      };
+      u.onboundary = (e) => {
+        if (e.name === 'word' || e.name == null) opener.word(e.charIndex);
+      };
       u.onend = finish;
-      u.onerror = finish;
+      u.onerror = (e) => {
+        if (done) return;
+        if (e && (e.error === 'interrupted' || e.error === 'canceled')) return finish();
+        // It couldn't be said. Questions are never shown while there's a voice, so say there
+        // isn't one (the game then shows them) and give the players time to read.
+        voiceBroken = true;
+        clearTimeout(watch);
+        opener.estimate(estimateMs(text, 1) - 700);
+        setTimeout(finish, estimateMs(text, 1));
+      };
       synth.cancel();
+      // In case onstart never comes (some voices don't send it), estimate from now.
+      opener.estimate(spoken + 400, true);
       // Chrome can swallow an utterance queued in the same tick as cancel().
       setTimeout(() => {
         if (!done) synth.speak(u);
       }, 40);
       active = {
         stop() {
+          opener.cancel();
           finish();
           synth.cancel();
         }
@@ -128,6 +218,7 @@
     let onDone = null;
     const sources = new Set();
     let pending = new Uint8Array(0);
+    let startAt = -1; // context time the first chunk plays
     const check = () => {
       if (ended && queued === 0 && onDone) onDone();
     };
@@ -140,6 +231,7 @@
       src.connect(ctx.destination);
       const now = ctx.currentTime;
       if (next < now + 0.02) next = now + 0.06; // first chunk, or we fell behind: leave a hair of room
+      if (startAt < 0) startAt = next;
       src.start(next);
       next += buf.duration;
       queued++;
@@ -173,6 +265,11 @@
       },
       get secondsLeft() {
         return Math.max(0, next - ctx.currentTime);
+      },
+      /** Once everything has arrived: seconds from now until `fraction` of the clip has played. */
+      secondsUntil(fraction) {
+        if (startAt < 0) return 0;
+        return startAt + fraction * (next - startAt) - ctx.currentTime;
       },
       stop() {
         stopped = true;
@@ -208,9 +305,9 @@
     }
   }
 
-  function speakStudio(url, text, persona) {
+  function speakStudio(url, text, persona, opener) {
     const ctx = root.DWSfx && root.DWSfx.context();
-    if (!ctx || !root.fetch) return speakDevice(text, persona);
+    if (!ctx || !root.fetch) return speakDevice(text, persona, opener);
     return new Promise((resolve) => {
       const ctrl = new AbortController();
       const player = createPlayer(ctx);
@@ -228,7 +325,7 @@
         clearTimeout(watch);
         ctrl.abort();
         player.stop();
-        speakDevice(text, persona).then(resolve);
+        speakDevice(text, persona, opener).then(resolve);
       };
       // Nothing after 10 s (a cold server, a dropped connection): the phone's voice takes over.
       let watch = setTimeout(fallback, 10000);
@@ -236,11 +333,17 @@
         stop() {
           if (done) return;
           done = true;
+          opener.cancel();
           clearTimeout(watch);
           ctrl.abort();
           player.stop();
           resolve();
         }
+      };
+      // The clip's length is known once it has all arrived (the voice streams faster than it
+      // speaks), and from then on the opening moment is exact.
+      const allIn = () => {
+        if (!done) opener.exact(player.secondsUntil(opener.at) * 1000);
       };
       (async () => {
         try {
@@ -256,10 +359,14 @@
           if (done) return;
           if (!heard) return fallback(); // an empty answer: the server couldn't voice it
           player.end(finish);
+          allIn();
         } catch (_) {
           if (done) return;
           if (!heard) fallback();
-          else player.end(finish); // cut off part-way: finish what we have
+          else {
+            player.end(finish); // cut off part-way: finish what we have
+            allIn();
+          }
         }
       })();
     });
@@ -272,10 +379,14 @@
     if (N) N.stopSpeaking();
   }
 
-  /** Speak a line. Resolves when it has finished (or was stopped). */
+  /**
+   * Speak a line. Resolves when it has finished (or was stopped). With `openAt` and `onOpen`,
+   * also calls onOpen once the voice is that far through the line (see createOpener).
+   */
   function speak(text, opts) {
     stop();
-    return opts.studioUrl ? speakStudio(opts.studioUrl, text, opts.persona) : speakDevice(text, opts.persona);
+    const opener = createOpener(text, opts);
+    return opts.studioUrl ? speakStudio(opts.studioUrl, text, opts.persona, opener) : speakDevice(text, opts.persona, opener);
   }
 
   /** Fetch a line ahead of time (the next question), so it plays the moment it's needed. */
@@ -489,7 +600,7 @@
     ensureMic,
     releaseMic,
     native: !!N,
-    hasVoice: () => (N ? N.canSpeak() : !!synth),
+    hasVoice: () => (N ? N.canSpeak() : !!synth && !voiceBroken),
     canRecognise: () => (N ? N.canRecognise() : !!SR),
     /** Ask for the microphone before the game, so the prompt doesn't interrupt a question. */
     requestMic: () => (N ? N.requestMic() : Promise.resolve(true)),

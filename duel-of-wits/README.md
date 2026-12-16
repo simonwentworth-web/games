@@ -4,13 +4,15 @@ One phone. Two teams. One AI quizmaster.
 
 Lay the phone flat between two players or teams. Each half of the screen is one team's buzzer;
 the half at the far end is turned round so that team can read it. The round yellow button in the
-middle starts and pauses the game. A quizmaster with a personality and a voice of its own reads
-every question aloud. The first team to buzz answers out loud, and the quizmaster rules on the
+middle starts and pauses the game. A quizmaster with a personality of its own reads every question
+aloud. Questions are only ever spoken, never shown, and the buzzers stay shut until the quizmaster
+is halfway through. The first team to buzz answers out loud, and the quizmaster rules on the
 answer: full credit, half credit, or a point off.
 
-It's **online first**: with the game server, the AI quizmasters write fresh questions, judge the
-answers and speak in their own AI voices. With no connection it still plays, **offline**: built-in
-questions, judged on the phone and read aloud by the phone's own voice.
+It's **online first**: with the game server, the AI quizmasters write fresh questions and judge
+the answers, free for everyone. Premium players also hear them speak in their own AI voices, and
+every phone gets one free game with the voices to try them. With no connection it still plays,
+**offline**: built-in questions, judged on the phone and read aloud by the phone's own voice.
 
 It runs two ways:
 
@@ -25,8 +27,11 @@ It runs two ways:
 2. **Questions are written**: with AI turned on, a fresh set is written for your topics and
    difficulty, and then fact-checked by a second AI pass that throws out shaky questions. Without
    AI, the game picks from 148 built-in questions.
-3. **Tap ▶** and the quizmaster introduces the teams, then reads each question.
-4. **Buzz** the moment you know the answer, even mid-question: the quizmaster stops talking.
+3. **Tap ▶** and the quizmaster introduces the teams, then reads each question. Questions are only
+   ever spoken: they never appear on screen while you play (only the topic does).
+4. **Buzz** once the buzzers open: halfway through the question, with a soft ping (or, if you
+   choose "At the end" under Rules, once it has been read). The quizmaster stops talking. Buzz too
+   soon and your buzzer stays locked for a moment after they open, so hammering it doesn't pay.
    The other team is locked out while you answer.
 5. **Answer out loud** within the answer time (5, 7 or 10 seconds). What the phone heard shows
    on screen.
@@ -55,9 +60,10 @@ Each quizmaster has:
 
 - a written personality, used when the AI writes the questions' lead-ins, the intro and the
   reactions to answers;
-- an AI voice of its own, with an accent and a way of speaking (Professor Hoot is a gentle, posh
-  British owl; Captain Blaze a booming West Country pirate; Circuit a flat, deadpan robot);
-- a tuned pitch and speed for the phone's voice, used offline;
+- an AI voice of its own (Premium, with one free game to try it), with an accent and a way of
+  speaking (Professor Hoot is a gentle, posh British owl; Captain Blaze a booming West Country
+  pirate; Circuit a flat, deadpan robot);
+- a tuned pitch and speed for the phone's voice, used by free players and offline;
 - a set of in-character lines for when the AI isn't used.
 
 When the audience is **Kids** or **Family**, every quizmaster stays kind: Dame Frost teases gently
@@ -68,19 +74,24 @@ AI-generated, as OpenAI's usage policies require.
 
 | | Free | Premium |
 | --- | --- | --- |
+| The AI quizmaster: fresh questions, judging, in-character reactions | Yes, when the server has a key | Yes |
+| Quizmaster voice | The phone's own voice, plus **one free game** with the AI voice | Each quizmaster's AI voice |
 | Quizmasters | Max Velvet, Professor Hoot | All 7 |
 | Topics | 6 core topics | All 16, plus up to 3 of your own |
 | Difficulty | Easy, Medium, Hard | Plus Brainbox and Ramp up (gets harder as it goes) |
 | Questions per game | Up to 10 | Up to 50 |
-| Quizmaster voice | Each quizmaster's AI voice (online) | Same |
 | Hearing answers | The phone's speech recognition | AI transcription (better with names and noise) |
-| Head start for kids | – | Lock one team's buzzer for 1–3 s at the start of each question |
-| AI questions and judging | Yes, when the server has a key | Yes |
+| Head start for kids | – | Keep one team's buzzer locked for 1–3 s after the buzzers open |
 
 The limits are enforced on the server as well as in the app, from the same rules
 (`sanitizeSettings` in `js/data.js`), so a free player can't unlock features by editing the page.
-Every player gets the AI voices, because the voices are what makes a quizmaster. Premium pays for
-the extras, including AI hearing, the other costly feature.
+
+The quizmaster's brain is free because it's cheap: about 2 cents a game. The AI voices cost three
+or four times that, so they're Premium. Every phone gets **one free game** with them: the app
+makes a random install id, and the server gives each id one trial game, and at most 3 trials a day
+to any one connection, so clearing the app's data doesn't buy endless free games. The server keeps
+the used ids hashed, in `data/trials.json` (on hosting without a disk the list starts again after
+a restart). After the trial game, the results screen says so and points to Premium.
 
 **Unlocking in this prototype**: there's no payment yet. Set `PREMIUM_UNLOCK_CODE` on the server
 and testers can type that code in the Premium sheet. They get a signed pass that lasts a year.
@@ -122,6 +133,7 @@ OPENAI_API_KEY=sk-... PREMIUM_UNLOCK_CODE=letmein npm start
 | `ENTITLEMENT_SECRET` | generated | Signs premium passes and questions; otherwise one is kept in `data/secret.key` |
 | `DATA_DIR` | `data/` | Where the secret and player reports are kept |
 | `CORS_ORIGINS` | the Android app | Comma-separated pages on other origins allowed to call the API; defaults to the app's `https://localhost` |
+| `TRIALS_PER_IP_PER_DAY` | `3` | Free AI-voice games handed to any one connection a day (`0` turns the trial off) |
 | `TRUST_PROXY` | off | `1` behind a hosting service's proxy, so rate limits count each player, not the proxy |
 | `PORT` | `8080` | Port to listen on |
 
@@ -147,15 +159,24 @@ The quizmasters speak through OpenAI's Realtime API (`studio.js`), which replace
   the server checks the transcript of every question against the text. If it drifted, or slipped
   in the answer, it tries once more, then gives up. The phone's own voice then reads the question.
   Lead-ins, reactions and the intro are read in character without that check.
-- The voice only works for a game in progress: the server hands out a ticket with each set of
-  questions and caps the lines per ticket, so it can't be used as a free text-to-speech service.
-  Samples on the setup screen are a fixed line per quizmaster.
+- The voice only works for a game in progress: the server hands out a ticket with a premium
+  game's questions (or a phone's one trial game) and caps the lines per ticket, so it can't be
+  used as a free text-to-speech service. Samples on the setup screen are a fixed line per
+  quizmaster.
 - Anything that goes wrong (no connection, a slow reply, a failed check) falls back to the phone's
   voice for that line, and the game carries on.
 
-**What it costs**: about $0.025 a minute of speech (December 2026 prices for
-`gpt-realtime-2.1-mini`). A 10-question game has roughly two to three minutes of speech, so about
-5 to 8 cents. Repeated lines are cached.
+**What it costs** (December 2026 prices, a 10-question game):
+
+- **The brain, about 2 cents.** Writing and fact-checking the questions with `gpt-5.4-mini`
+  ($0.75 in, $4.50 out per million tokens) is most of it. Judging answers with `gpt-6-luna`
+  ($0.10 / $0.50) is a fraction of a cent. Every game played online costs this, free or not.
+- **The voice, about 5 to 8 cents.** About $0.025 a minute of speech with
+  `gpt-realtime-2.1-mini`, and a game has two to three minutes of it. Only premium games and each
+  phone's trial game use it. Repeated lines are cached.
+
+These are estimates from the prompts' sizes, not measured bills: check your OpenAI usage page
+after a few games, and set a monthly budget there.
 
 ## Put it online
 
@@ -203,8 +224,8 @@ set the same variables, and mount a volume at `/data` if you want reports kept o
 - The OpenAI key stays on the server. The page never sees it.
 - Questions sent by the server are signed. `/api/judge` only rules on signed questions, so it
   can't be used as a free, general-purpose AI.
-- Every AI endpoint is rate-limited per player. The voices need a game ticket (see above); AI
-  hearing needs a premium pass.
+- Every AI endpoint is rate-limited per player. The voices need a game ticket, given only to
+  premium games and each phone's one trial game; AI hearing needs a premium pass.
 - Custom topics are checked by the question writer, which refuses anything unsuitable for the
   chosen audience. Every prompt carries the audience's tone rules.
 - Players can report any question or quizmaster line. Google Play requires apps that generate AI
@@ -216,9 +237,10 @@ set the same variables, and mount a volume at `/data` if you want reports kept o
 
 [`mobile/`](mobile/) packages this game as an Android app with Capacitor. Its build script copies
 the page, styles and scripts from this folder each time, so there's one copy of the game. Online,
-the quizmasters speak in their AI voices, as on the web. Offline, the phone's own text-to-speech
-reads the questions, and answers are always heard by Android's speech recogniser, through native
-plugins (Android's WebView can't do either through the web APIs).
+premium players (and every phone's first game) hear the AI voices, as on the web. Otherwise the
+phone's own text-to-speech reads the questions, reporting each word as it says it so the buzzers
+open halfway through. Answers are always heard by Android's speech recogniser. Both go through
+native plugins (Android's WebView can't do either through the web APIs).
 
 The app looks for its game server at the address built into it, or the one typed into the
 connection sheet (tap the label at the top of the setup screen).
@@ -282,20 +304,22 @@ mobile/               the Android app (Capacitor): build script, native bridge, 
 npm test
 ```
 
-There are 46 tests here, plus 10 for the Android app's native bridge (`cd mobile && npm test`).
+There are 52 tests here, plus 11 for the Android app's native bridge (`cd mobile && npm test`).
 They cover:
 
-- **The rules engine:** buzzing and lockout, steals, penalties, half credit, silence, pause and
-  resume (including a ruling that arrives during a pause), the head start, skip, changing a
-  ruling, and draws.
+- **The rules engine:** the buzzers opening halfway (after any lead-in) or at the end, the
+  too-soon lockout, buzzing and lockout, steals, penalties, half credit, silence, pause and resume
+  (including a ruling that arrives during a pause), the head start, skip, changing a ruling, and
+  draws.
 - **The answer matcher.**
 - **The settings and premium rules.**
 - **The question bank:** every built-in question must accept its own answers.
 - **The server, against a fake OpenAI and a fake Realtime API:** batching, the fact-check,
   signatures, premium gating, fallbacks, rate limits, reports and calls from the app; a voice per
-  quizmaster, game tickets, the word-for-word check, and a broken voice set-up caught at start-up.
+  quizmaster, game tickets, the one free AI-voice game per phone, the word-for-word check, and a
+  broken voice set-up caught at start-up.
 - **The line to the server:** waiting for a sleeping server, giving up on a down one, a wrong
   address, no internet, and playing offline instead.
 - **The native bridge, against stand-in plugins:** hearing an answer, listening through silence,
-  a recogniser that never answers, a blocked microphone, a voice that fails or is cut off, and the
-  status bar colours.
+  a recogniser that never answers, a blocked microphone, a voice that fails or is cut off, word
+  progress for opening the buzzers, and the status bar colours.

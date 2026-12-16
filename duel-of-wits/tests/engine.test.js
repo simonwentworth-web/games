@@ -25,7 +25,9 @@ function setup(overrides, timing) {
   const last = (type) => [...log].reverse().find((f) => f.type === type);
   // Finish whatever the host is currently saying.
   const finishSpeech = () => send({ type: 'speechDone', id: last('speak').id });
-  return { engine, send, last, finishSpeech, now: () => t };
+  // The voice reaches the point where the buzzers open.
+  const open = (advance) => send({ type: 'buzzersOpen', id: last('speak').id }, advance);
+  return { engine, send, last, finishSpeech, open, now: () => t };
 }
 
 test('plays a question: read, buzz, judge, score, next', () => {
@@ -42,7 +44,8 @@ test('plays a question: read, buzz, judge, score, next', () => {
   assert.equal(g.last('speak').text, 'Question 1. What is the capital of France?');
   assert.equal(g.last('prefetch').text, 'Question 2. How many legs does a spider have?');
 
-  // Buzzing mid-question interrupts the host.
+  // Halfway through, the buzzers open; buzzing then interrupts the host.
+  assert.deepEqual(g.open().map((f) => f.type), ['sfx']);
   const fx = g.send({ type: 'buzz', team: 1 });
   assert.deepEqual(fx.map((f) => f.type), ['stopSpeech', 'stopListening', 'clearTimers', 'sfx', 'listen', 'timer']);
   assert.equal(g.engine.view().phase, 'answering');
@@ -106,6 +109,7 @@ test('no penalty and no steals when switched off', () => {
   const g = setup({ penalty: false, steals: false });
   g.send({ type: 'start' });
   g.finishSpeech();
+  g.open();
   g.send({ type: 'buzz', team: 0 });
   g.send({ type: 'heard', id: g.last('listen').id, text: 'london' });
   assert.equal(g.last('judge').request.canSteal, false);
@@ -119,6 +123,7 @@ test('partial credit is half a point and ends the question', () => {
   const g = setup();
   g.send({ type: 'start' });
   g.finishSpeech();
+  g.open();
   g.send({ type: 'buzz', team: 1 });
   g.send({ type: 'heard', id: g.last('listen').id, text: 'paris france maybe' });
   g.send({ type: 'judged', id: g.last('judge').id, verdict: 'partial', line: 'Half a point.' });
@@ -131,6 +136,7 @@ test('silence is ruled wrong without asking the judge', () => {
   const g = setup();
   g.send({ type: 'start' });
   g.finishSpeech();
+  g.open();
   g.send({ type: 'buzz', team: 0 });
   const fx = g.send({ type: 'heard', id: g.last('listen').id, text: '   ' });
   assert.equal(fx.find((f) => f.type === 'judge'), undefined);
@@ -143,6 +149,7 @@ test('the answer guard timer rules on silence if the recogniser never answers', 
   const g = setup();
   g.send({ type: 'start' });
   g.finishSpeech();
+  g.open();
   g.send({ type: 'buzz', team: 0 });
   const guard = g.last('timer');
   assert.equal(guard.name, 'answer');
@@ -192,6 +199,7 @@ test('a verdict that arrives during a pause is held until resume', () => {
   const g = setup();
   g.send({ type: 'start' });
   g.finishSpeech();
+  g.open();
   g.send({ type: 'buzz', team: 0 });
   g.send({ type: 'heard', id: g.last('listen').id, text: 'paris' });
   const judgeId = g.last('judge').id;
@@ -204,16 +212,107 @@ test('a verdict that arrives during a pause is held until resume', () => {
   assert.deepEqual(g.engine.view().scores, [1, 0]);
 });
 
-test('the head start locks one team out at the start of each question', () => {
+test('the head start locks one team out for a moment after the buzzers open', () => {
   const g = setup({ handicapTeam: 0, handicapSec: 2 });
   g.send({ type: 'start' });
   g.finishSpeech();
+  g.send({ type: 'tick' }, 5000); // long into the question: the head start hasn't begun yet
+  g.open();
   const fx = g.send({ type: 'buzz', team: 0 }, 500);
   assert.equal(fx[0].type, 'locked');
   assert.ok(g.engine.lockedFor(0, g.now()) > 0);
   assert.equal(g.engine.canBuzz(1, g.now()), true);
   g.send({ type: 'buzz', team: 0 }, 2000);
   assert.equal(g.engine.view().phase, 'answering');
+});
+
+test('the buzzers stay shut for the first half of the question; buzzing too soon locks you out', () => {
+  const g = setup();
+  g.send({ type: 'start' });
+  g.finishSpeech();
+  const ask = g.last('speak');
+  assert.equal(ask.kind, 'question');
+  // "Question 1." plus half of the question: past the halfway mark of the whole line.
+  assert.ok(ask.openAt > 0.5 && ask.openAt < 0.8, `openAt ${ask.openAt}`);
+  assert.equal(g.engine.view().open, false);
+  assert.equal(g.engine.canBuzz(0, g.now()), false);
+
+  // Too soon: nothing happens but a lock on that team.
+  assert.deepEqual(g.send({ type: 'buzz', team: 0 }).map((f) => f.type), ['early']);
+  assert.equal(g.engine.view().phase, 'reading');
+  assert.ok(g.engine.earlyFor(0, g.now()) > 0);
+
+  // A stale report of the halfway point is ignored; the real one opens the buzzers.
+  assert.deepEqual(g.send({ type: 'buzzersOpen', id: ask.id - 1 }), []);
+  assert.deepEqual(g.open(300).map((f) => f.name), ['open']);
+  assert.equal(g.engine.view().open, true);
+  // Opening twice (the voice finishing, say) doesn't ping again.
+  assert.deepEqual(g.open(), []);
+  // The early bird is still locked for a moment; the other team can go.
+  assert.equal(g.engine.canBuzz(0, g.now()), false);
+  assert.equal(g.send({ type: 'buzz', team: 0 })[0].type, 'locked');
+  assert.equal(g.engine.canBuzz(1, g.now()), true);
+  g.send({ type: 'tick' }, 1300);
+  assert.equal(g.engine.canBuzz(0, g.now()), true);
+  g.send({ type: 'buzz', team: 0 });
+  assert.equal(g.engine.view().phase, 'answering');
+});
+
+test('every press before the buzzers open restarts the lock, so hammering the buzzer never pays', () => {
+  const g = setup();
+  g.send({ type: 'start' });
+  g.finishSpeech();
+  for (let i = 0; i < 5; i++) g.send({ type: 'buzz', team: 1 }, 400);
+  g.open(100);
+  assert.equal(g.engine.canBuzz(1, g.now()), false);
+  assert.equal(g.engine.canBuzz(0, g.now()), true);
+});
+
+test('lead-ins come before the halfway point; "at the end" opens only when the question is read', () => {
+  const lead = { q: 'What is the capital of France?', answer: 'Paris', accept: [], partial: [], lead: 'A trip to Europe, my friends!' };
+  const settings = D.sanitizeSettings({}, true).settings;
+  let engine = createEngine({ settings, questions: [lead, QUESTIONS[1]], rng: () => 0 });
+  engine.dispatch({ type: 'start' }, 0);
+  let fx = engine.dispatch({ type: 'speechDone', id: 1 }, 10);
+  const withLead = fx.find((f) => f.type === 'speak');
+  assert.match(withLead.text, /^A trip to Europe, my friends! Question 1\./);
+  assert.ok(withLead.openAt > 0.7, 'the lead-in and number are spoken before the buzzers open');
+
+  engine = createEngine({ settings: D.sanitizeSettings({ buzzFrom: 'end' }, true).settings, questions: QUESTIONS, rng: () => 0 });
+  engine.dispatch({ type: 'start' }, 0);
+  fx = engine.dispatch({ type: 'speechDone', id: 1 }, 10);
+  const ask = fx.find((f) => f.type === 'speak');
+  assert.equal(ask.openAt, undefined);
+  assert.equal(engine.dispatch({ type: 'buzz', team: 0 }, 20)[0].type, 'early');
+  assert.deepEqual(engine.dispatch({ type: 'buzzersOpen', id: ask.id }, 30), []); // nothing opens early in this mode
+  engine.dispatch({ type: 'speechDone', id: ask.id }, 3000);
+  assert.equal(engine.view().phase, 'open');
+  assert.equal(engine.view().open, true);
+  assert.equal(engine.canBuzz(0, 3000), true);
+});
+
+test('resuming a question reads it again from the top, with the buzzers shut', () => {
+  const g = setup();
+  g.send({ type: 'start' });
+  g.finishSpeech();
+  g.open();
+  g.send({ type: 'pause' });
+  g.send({ type: 'resume' });
+  assert.equal(g.engine.view().phase, 'reading');
+  assert.equal(g.engine.view().open, false);
+  assert.ok(g.last('speak').openAt > 0);
+  assert.equal(g.send({ type: 'buzz', team: 0 })[0].type, 'early');
+});
+
+test('the question is the line on screen only by kind: the UI never has to show it', () => {
+  const g = setup();
+  g.send({ type: 'start' });
+  assert.equal(g.engine.view().lineKind, 'intro');
+  g.finishSpeech();
+  assert.equal(g.engine.view().lineKind, 'question');
+  g.finishSpeech();
+  assert.equal(g.engine.view().phase, 'open');
+  assert.equal(g.engine.view().lineKind, 'question');
 });
 
 test('skip, overrule and the final results', () => {
@@ -225,6 +324,7 @@ test('skip, overrule and the final results', () => {
   assert.equal(g.engine.view().index, 1);
   assert.equal(g.engine.view().paused, false);
 
+  g.open();
   g.send({ type: 'buzz', team: 1 });
   g.send({ type: 'heard', id: g.last('listen').id, text: 'ate' });
   g.send({ type: 'judged', id: g.last('judge').id, verdict: 'incorrect' });

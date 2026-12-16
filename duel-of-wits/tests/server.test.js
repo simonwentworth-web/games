@@ -90,7 +90,9 @@ test('without a key: built-in questions, no AI endpoints', async () => {
     // Premium choices are downgraded for a free player.
     assert.equal(out.settings.personality, 'max');
     assert.equal(out.settings.difficulty, 'hard');
-    assert.deepEqual(out.downgraded.sort(), ['difficulty', 'quizmaster']);
+    assert.deepEqual(out.downgraded.sort(), ['difficulty', 'quizmaster', 'studio voice']);
+    assert.equal(out.voice, 'none');
+    assert.equal(out.ticket, '');
     assert.equal((await post(`${base}/api/judge`, { question: out.questions[0], transcript: 'x' })).status, 404);
     assert.equal((await fetch(`${base}/api/tts?text=hi`)).status, 404);
   });
@@ -227,8 +229,13 @@ test('AI voices: game tickets, a distinct voice per quizmaster, streamed audio, 
       assert.equal((await fetch(`${base}/api/tts?text=Hello`)).status, 403);
       assert.equal((await fetch(`${base}/api/tts?t=forged.ticket&text=Hello`)).status, 403);
 
-      // Every player gets the AI voice with their game, not just premium ones.
-      const game = await (await post(`${base}/api/questions`, { settings: { count: 5, personality: 'hoot' } })).json();
+      // A free game is read by the phone: the AI voice is premium...
+      const free = await (await post(`${base}/api/questions`, { settings: { count: 5, personality: 'hoot' } })).json();
+      assert.deepEqual([free.voice, free.ticket, free.settings.voice], ['none', '', 'device']);
+      // ...but every phone gets one free game with it.
+      const game = await (await post(`${base}/api/questions`, { settings: { count: 5, personality: 'hoot' }, trial: true, install: 'install-0123456789abcdef' })).json();
+      assert.equal(game.voice, 'trial');
+      assert.equal(game.settings.voice, 'studio');
       assert.ok(game.ticket);
       const line = (text, extra = '') => fetch(`${base}/api/tts?t=${encodeURIComponent(game.ticket)}&text=${encodeURIComponent(text)}${extra}`);
 
@@ -266,6 +273,44 @@ test('AI voices: game tickets, a distinct voice per quizmaster, streamed audio, 
       await sample.arrayBuffer();
       assert.equal(rt.sessions.at(-1).voice, 'sage');
       assert.match(rt.sessions.at(-1).text, /Berry Team/);
+    });
+  } finally {
+    await rt.close();
+  }
+});
+
+test('the AI voice trial: one game per phone, a few a day per connection; premium always has the voice', async () => {
+  const rt = await fakeRealtime();
+  try {
+    await withServer({ apiKey: 'sk-test', baseUrl: rt.baseUrl, fetch: fakeOpenAI([]), unlockCode: 'code', trialsPerIpPerDay: 2, limits: { questions: 20, judge: 40, tts: 90, sample: 12, transcribe: 30, unlock: 5, report: 10 } }, async (base, dataDir) => {
+      const game = (body, headers) => post(`${base}/api/questions`, Object.assign({ settings: { count: 3 } }, body), headers).then((r) => r.json());
+
+      // Asking for the trial with the phone's voice chosen doesn't use it up.
+      const quiet = await game({ settings: { count: 3, voice: 'device' }, trial: true, install: 'phone-aaaaaaaaaaaaaaaa' });
+      assert.deepEqual([quiet.voice, quiet.trialRefused], ['none', undefined]);
+
+      const first = await game({ trial: true, install: 'phone-aaaaaaaaaaaaaaaa' });
+      assert.equal(first.voice, 'trial');
+      assert.ok(first.ticket);
+      const again = await game({ trial: true, install: 'phone-aaaaaaaaaaaaaaaa' });
+      assert.deepEqual([again.voice, again.trialRefused, again.ticket, again.settings.voice], ['none', 'used', '', 'device']);
+
+      // A new install id (the app's data cleared) works a couple of times a day per connection, no more.
+      assert.equal((await game({ trial: true, install: 'phone-bbbbbbbbbbbbbbbb' })).voice, 'trial');
+      assert.equal((await game({ trial: true, install: 'phone-cccccccccccccccc' })).trialRefused, 'busy');
+      assert.equal((await game({ trial: true, install: 'x' })).trialRefused, 'invalid');
+
+      // The list of used trials is kept hashed, never the ids themselves.
+      await new Promise((r) => setTimeout(r, 50));
+      const saved = fs.readFileSync(path.join(dataDir, 'trials.json'), 'utf8');
+      assert.equal(JSON.parse(saved).installs.length, 2);
+      assert.doesNotMatch(saved, /phone-/);
+
+      // Premium games always have the AI voice.
+      const { token } = await (await post(`${base}/api/unlock`, { code: 'code' })).json();
+      const paid = await game({ settings: { count: 3, personality: 'blaze' } }, { 'X-Duel-Pass': token });
+      assert.deepEqual([paid.voice, paid.settings.voice, paid.settings.personality], ['premium', 'studio', 'blaze']);
+      assert.ok(paid.ticket);
     });
   } finally {
     await rt.close();

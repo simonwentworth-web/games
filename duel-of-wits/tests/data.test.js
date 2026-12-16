@@ -43,6 +43,7 @@ test('settings are validated and premium choices are downgraded for free players
     steals: 'yes',
     voice: 'studio',
     hearing: 'ai',
+    buzzFrom: 'never',
     handicapTeam: 1,
     handicapSec: 9
   };
@@ -56,10 +57,19 @@ test('settings are validated and premium choices are downgraded for free players
   assert.equal(free.settings.count, 10);
   assert.equal(free.settings.answerSec, 7);
   assert.equal(free.settings.steals, true);
-  assert.equal(free.settings.voice, 'studio', 'every player gets the AI voice');
+  assert.equal(free.settings.voice, 'device', 'the AI voice is premium');
   assert.equal(free.settings.hearing, 'device');
+  assert.equal(free.settings.buzzFrom, 'half', 'an unknown choice falls back to halfway');
   assert.equal(free.settings.handicapTeam, -1);
-  assert.deepEqual(free.downgraded.sort(), ['AI hearing', 'custom topics', 'difficulty', 'head start', 'number of questions', 'quizmaster', 'topics'].sort());
+  assert.equal('showText' in free.settings, false, 'questions are never shown on screen');
+  assert.deepEqual(free.downgraded.sort(), ['AI hearing', 'custom topics', 'difficulty', 'head start', 'number of questions', 'quizmaster', 'studio voice', 'topics'].sort());
+
+  // A free player's one trial game keeps the AI voice, and nothing else premium.
+  const trial = D.sanitizeSettings(raw, false, { trial: true });
+  assert.equal(trial.settings.voice, 'studio');
+  assert.equal(trial.settings.personality, 'max');
+  assert.equal(trial.downgraded.includes('studio voice'), false);
+  assert.equal(D.sanitizeSettings({ buzzFrom: 'end' }, false).settings.buzzFrom, 'end');
 
   const premium = D.sanitizeSettings(raw, true);
   assert.equal(premium.settings.personality, 'blaze');

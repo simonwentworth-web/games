@@ -28,7 +28,22 @@ function createNative() {
   // ---------- speaking ----------
   let speaking = null;
 
-  /** Speak a line with the phone's voice. Resolves when it has finished, failed or was stopped. */
+  // Android reports each word as it starts to say it: that's how the game knows when the
+  // quizmaster is halfway through a question, and the buzzers can open.
+  try {
+    Promise.resolve(
+      TextToSpeech.addListener('onRangeStart', (info) => {
+        if (speaking && speaking.onWord && info && typeof info.start === 'number') speaking.onWord(info.start);
+      })
+    ).catch(() => {});
+  } catch (_) {
+    /* an older plugin without word events: the game estimates instead */
+  }
+
+  /**
+   * Speak a line with the phone's voice. Resolves when it has finished, failed or was stopped.
+   * `opts.onWord(index)` is called as each word starts, where the phone reports them.
+   */
   function speak(text, opts) {
     stopSpeaking();
     return new Promise((resolve) => {
@@ -39,7 +54,7 @@ function createNative() {
         if (speaking && speaking.finish === finish) speaking = null;
         resolve(ok);
       };
-      speaking = { finish };
+      speaking = { finish, onWord: opts.onWord || null };
       TextToSpeech.speak({
         text,
         lang: opts.lang || 'en-GB',

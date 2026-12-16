@@ -52,7 +52,7 @@
       <section class="block" aria-labelledby="h-host">
         <h2 class="block-title" id="h-host"><span class="num">02</span>Quizmaster</h2>
         <div id="hosts" class="hosts" role="radiogroup" aria-labelledby="h-host"></div>
-        <p class="hint ai-note" id="host-note">The quizmasters are AI characters, and their voices are AI-generated.</p>
+        <p class="hint ai-note" id="host-note">The quizmasters are AI characters. Their AI voices are made by a computer, not spoken by real people.</p>
       </section>
 
       <section class="block" aria-labelledby="h-who">
@@ -91,7 +91,11 @@
         </div>
         <label class="switch"><span>Wrong answers lose a point</span><input type="checkbox" id="opt-penalty"></label>
         <label class="switch"><span>The other team can steal after a miss</span><input type="checkbox" id="opt-steals"></label>
-        <label class="switch"><span>Show the question on screen</span><input type="checkbox" id="opt-text"></label>
+        <div class="row">
+          <span class="row-label" id="l-buzz">Buzzers open</span>
+          <div id="buzz-from" class="pills compact" role="radiogroup" aria-labelledby="l-buzz"></div>
+        </div>
+        <p class="hint" id="buzz-hint"></p>
         <div class="row">
           <span class="row-label" id="l-hc">Head start <span class="lock-mark" data-premium data-icon="lock"></span></span>
           <div id="handicap" class="pills compact" role="radiogroup" aria-labelledby="l-hc"></div>
@@ -100,7 +104,7 @@
           <span class="row-label" id="l-hcs">Waits for</span>
           <div id="handicap-sec" class="pills compact" role="radiogroup" aria-labelledby="l-hcs"></div>
         </div>
-        <p class="hint" id="handicap-hint">Lock one team's buzzer for a moment at the start of each question, so kids can take on grown-ups.</p>
+        <p class="hint" id="handicap-hint">Keep one team's buzzer locked for a moment after the buzzers open, so kids can take on grown-ups.</p>
       </section>
 
       <section class="block" aria-labelledby="h-voice">
@@ -145,7 +149,6 @@
     <div class="half t1 flipped" data-team="1" role="button" aria-label="Team 2 buzzer">
       <div class="half-inner">
         <div class="half-top"><span class="team-name"></span><span class="team-score">0</span></div>
-        <p class="q-text"></p>
         <div class="buzz-zone">
           <div class="buzz-ring"><span class="buzz-label"></span></div>
         </div>
@@ -171,7 +174,6 @@
     <div class="half t0" data-team="0" role="button" aria-label="Team 1 buzzer">
       <div class="half-inner">
         <div class="half-top"><span class="team-name"></span><span class="team-score">0</span></div>
-        <p class="q-text"></p>
         <div class="buzz-zone">
           <div class="buzz-ring"><span class="buzz-label"></span></div>
         </div>
@@ -188,6 +190,10 @@
       <p class="eyebrow" id="results-eyebrow">Final scores</p>
       <h2 id="results-title" class="mega">Winner!</h2>
       <div class="final-scores" id="final-scores"></div>
+      <div class="trial-note" id="trial-note" hidden>
+        <p id="trial-text"></p>
+        <button type="button" class="pill solid small" id="trial-premium">See Premium</button>
+      </div>
       <h3 class="block-title"><span class="num">01</span>The questions</h3>
       <p class="hint">Think the quizmaster got one wrong? Tap a ruling to change it.</p>
       <ol class="recap" id="recap"></ol>

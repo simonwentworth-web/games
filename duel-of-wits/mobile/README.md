@@ -41,7 +41,8 @@ which can run it on a phone or an emulator.
 
 ### Pointing it at a game server
 
-The AI quizmasters (fresh questions, AI judging, their own voices) live on the game server
+The AI quizmasters (fresh questions and AI judging for everyone; their AI voices for Premium and
+each phone's first game) live on the game server
 (`../server.js`; see "Put it online" in the main README). The app finds it in one of two ways:
 
 - **Typed in the app.** Tap the connection label at the top of the setup screen and enter the

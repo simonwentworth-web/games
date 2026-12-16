@@ -22,6 +22,7 @@
   const SETTINGS_KEY = 'duel.settings';
   const SETTINGS_VERSION_KEY = 'duel.settingsVersion';
   const RECENT_KEY = 'duel.recent';
+  const TRIAL_KEY = 'duel.voiceTrialUsed'; // a free player's one game with the AI voice
   const RETRY_AFTER_MS = 2 * 60 * 1000; // a failed call to the studio isn't retried at game start sooner than this
   const TILTS = [-4, 3, -2, 4, -3, 2, 0, -5];
 
@@ -43,7 +44,8 @@
     tick: 0,
     deadline: 0,
     deadlineTotal: 1,
-    lockFlash: [0, 0]
+    lockFlash: [0, 0],
+    trialUsed: false
   };
 
   // ---------- storage ----------
@@ -143,10 +145,25 @@
               onPick(o.value);
             }
           },
-          [o.label, o.locked ? ico('lock', 'lock-ico') : null]
+          [o.label, o.tag ? el('span', { class: 'seg-tag', text: o.tag }) : null, o.locked ? ico('lock', 'lock-ico') : null]
         )
       )
     );
+  }
+
+  // ---------- the AI voice trial ----------
+  /** A free player who hasn't had their one game with the AI voice yet. */
+  function trialOpen() {
+    return !app.premium && !app.trialUsed;
+  }
+
+  function markTrialUsed() {
+    app.trialUsed = true;
+    save(TRIAL_KEY, true);
+    if (!app.premium && app.settings.voice === 'studio') {
+      app.settings.voice = 'device';
+      saveSettings();
+    }
   }
 
   // ---------- the studio (game server) ----------
@@ -172,7 +189,7 @@
     if (ok === app.premium) return;
     app.premium = ok;
     if (!ok) {
-      app.settings = D.sanitizeSettings(app.settings, false).settings;
+      app.settings = D.sanitizeSettings(app.settings, false, { trial: trialOpen() }).settings;
       saveSettings();
     }
     if (document.body.dataset.screen === 'setup') renderSetup();
@@ -323,7 +340,11 @@
 
     $('#opt-penalty').checked = s.penalty;
     $('#opt-steals').checked = s.steals;
-    $('#opt-text').checked = s.showText;
+    segmented($('#buzz-from'), D.BUZZ_FROM.map((b) => ({ value: b.id, label: b.name })), s.buzzFrom, (v) => update({ buzzFrom: v }));
+    $('#buzz-hint').textContent =
+      s.buzzFrom === 'end'
+        ? 'Questions are only ever spoken. Nobody can buzz until the quizmaster has finished reading. Buzz too soon and your buzzer locks for a moment.'
+        : 'Questions are only ever spoken. Nobody can buzz until the quizmaster is halfway through. Buzz too soon and your buzzer locks for a moment.';
 
     $$('[data-premium]').forEach((n) => (n.hidden = prem));
     segmented(
@@ -338,7 +359,7 @@
     segmented(
       $('#voice'),
       [
-        { value: 'studio', label: 'AI voice' },
+        { value: 'studio', label: 'AI voice', locked: !prem && app.trialUsed, tag: trialOpen() ? '1 free game' : null },
         { value: 'device', label: 'Phone voice' }
       ],
       s.voice,
@@ -357,14 +378,26 @@
 
     const notes = [];
     const studioUp = !!(cfg && cfg.studioVoice);
-    if (s.voice === 'studio') {
+    if (s.voice === 'studio' && prem) {
       notes.push(
         studioUp
-          ? 'The quizmasters’ voices are AI-generated. Without a connection, the phone’s own voice takes over.'
+          ? 'Each quizmaster speaks with their own AI voice. Without a connection, the phone’s own voice takes over.'
           : 'The AI voices need the game server. Until it answers, the phone’s own voice reads the questions.'
       );
+    } else if (s.voice === 'studio') {
+      notes.push(
+        studioUp
+          ? 'Your next game has the AI voice free, so you can hear what Premium sounds like. After that the phone’s own voice reads the questions, and the AI quizmaster still writes and judges every game.'
+          : 'Your free game with the AI voice is kept for when the game server answers. Until then, the phone’s own voice reads the questions.'
+      );
+    } else {
+      notes.push(
+        prem
+          ? 'The phone’s own voice reads the questions. The AI quizmaster still writes and judges them.'
+          : `The phone’s own voice reads the questions, and the AI quizmaster still writes and judges them for free. AI voices are Premium${trialOpen() ? ': you have one free game to try them' : ''}.`
+      );
     }
-    if (!V.hasVoice()) notes.push('This device has no voice of its own, so offline the questions are shown on screen.');
+    if (!V.hasVoice()) notes.push('This device has no voice of its own, so without the AI voice the questions have to be shown on screen.');
     if (!V.canRecognise() && !aiHearOk) {
       notes.push(
         V.native
@@ -374,7 +407,7 @@
     }
     $('#capability-hint').textContent = notes.join(' ') || 'The phone listens to the answers for free. AI hearing copes better with names and noisy rooms.';
 
-    const persona = D.getPersonality(D.sanitizeSettings(s, prem).settings.personality);
+    const persona = D.getPersonality(D.sanitizeSettings(s, prem, { trial: trialOpen() }).settings.personality);
     const st = link.state.status;
     $('#ai-status').textContent =
       st === 'online'
@@ -555,7 +588,8 @@
     const offline = !!(opts && opts.offline);
     V.stop();
     app.sampling = null;
-    const { settings, downgraded } = D.sanitizeSettings(app.settings, app.premium);
+    const trial = trialOpen() && app.settings.voice === 'studio';
+    const { settings, downgraded } = D.sanitizeSettings(app.settings, app.premium, { trial });
     const persona = D.getPersonality(settings.personality);
     const token = ++app.loadToken;
     app.loading = { persona, settings, stage: 'studio', tip: D.pick(TIPS) };
@@ -574,7 +608,7 @@
 
     let payload;
     try {
-      payload = await API.questions(settings, load(RECENT_KEY, []).slice(-80), online);
+      payload = await API.questions(settings, load(RECENT_KEY, []).slice(-80), online, { trial: trial && !!(app.cfg && app.cfg.studioVoice) });
     } catch (err) {
       if (token !== app.loadToken) return;
       show('setup');
@@ -587,12 +621,15 @@
     }
 
     const final = payload.settings || settings;
-    const dropped = Array.from(new Set(downgraded.concat(payload.downgraded || [])));
-    if (dropped.length) toast('Premium only, switched off: ' + dropped.join(', ') + '.');
+    if (payload.voice === 'trial' || payload.trialRefused === 'used') markTrialUsed();
+    const dropped = Array.from(new Set(downgraded.concat(payload.downgraded || []))).filter((d) => !(trial && d === 'studio voice'));
+    if (payload.trialRefused === 'used') toast('This phone has already had its free game with the AI voice, so the phone’s own voice will read the questions.', 6000);
+    else if (payload.trialRefused) toast('The free game with the AI voice isn’t available just now, so the phone’s own voice will read the questions.', 6000);
+    else if (dropped.length) toast('Premium only, switched off: ' + dropped.join(', ') + '.');
     else if (payload.notice) toast(payload.notice);
     else if (online && payload.source === 'bank') toast('The studio couldn’t write questions just now, so these are from the built-in set.');
 
-    app.game = { settings: final, questions: payload.questions, intro: payload.intro, source: payload.source, ticket: (online && payload.ticket) || '' };
+    app.game = { settings: final, questions: payload.questions, intro: payload.intro, source: payload.source, ticket: (online && payload.ticket) || '', trial: payload.voice === 'trial' };
     app.answerMode = final.hearing === 'ai' && app.cfg && app.cfg.aiHearing && V.canRecord() ? 'ai' : V.canRecognise() ? 'device' : 'typing';
     if (app.answerMode === 'device' && V.native && !(await V.requestMic())) {
       if (token !== app.loadToken) return;
@@ -655,7 +692,8 @@
         case 'speak': {
           const id = f.id;
           const studioUrl = useStudio() ? API.ttsUrl(f.text, app.game.ticket, f.kind === 'question') : null;
-          V.speak(f.text, { persona, studioUrl }).then(() => dispatch({ type: 'speechDone', id }));
+          const opening = f.openAt != null ? { openAt: f.openAt, onOpen: () => dispatch({ type: 'buzzersOpen', id }) } : {};
+          V.speak(f.text, Object.assign({ persona, studioUrl }, opening)).then(() => dispatch({ type: 'speechDone', id }));
           break;
         }
         case 'stopSpeech':
@@ -692,8 +730,10 @@
           if (f.name === 'buzz') S.vibrate(80);
           break;
         case 'locked':
+        case 'early':
           app.lockFlash[f.team] = Date.now();
           S.play('locked');
+          if (f.type === 'early') S.vibrate(30);
           break;
         case 'finished':
           setTimeout(showResults, 700);
@@ -879,7 +919,6 @@
     const s = app.game.settings;
     const now = Date.now();
     const q = v.question;
-    const asking = ['reading', 'open', 'answering', 'judging', 'verdict', 'reveal'].includes(v.phase);
 
     if (v.deadline !== app.deadline) {
       app.deadline = v.deadline;
@@ -893,6 +932,8 @@
       const theirs = v.buzzed === 1 - t && ['answering', 'judging'].includes(v.phase);
       const live = app.engine.canBuzz(t, now);
       const locked = app.engine.lockedFor(t, now);
+      const early = app.engine.earlyFor(t, now) > 0;
+      const listening = v.phase === 'reading' && !v.open && !v.paused; // the first part of the question: buzzers shut
       const hadGo = v.attempts.includes(t) && ['reading', 'open'].includes(v.phase);
       const ruling = v.phase === 'verdict' && v.lastRuling && v.lastRuling.team === t ? v.lastRuling : null;
 
@@ -900,14 +941,13 @@
       half.classList.toggle('answering', mine);
       half.classList.toggle('waiting', theirs || (v.paused && v.phase !== 'ready'));
       half.classList.toggle('had-go', hadGo);
-      half.classList.toggle('locked', locked > 0);
+      half.classList.toggle('locked', locked > 0 && !early);
+      half.classList.toggle('listening', listening && !early);
+      half.classList.toggle('early', early && ['reading', 'open'].includes(v.phase) && !v.paused);
       half.classList.toggle('shake', now - app.lockFlash[t] < 400);
       half.dataset.ruling = ruling ? ruling.verdict : '';
 
       $('.team-score', half).textContent = D.formatScore(v.scores[t]);
-      const qText = s.showText && asking && q ? q.q : '';
-      const qEl = $('.q-text', half);
-      if (qEl.textContent !== qText) qEl.textContent = qText;
 
       let label = '';
       let status = '';
@@ -915,7 +955,13 @@
       else if (v.phase === 'ready') label = 'Ready?';
       else if (v.phase === 'intro') label = 'Get ready';
       else if (['reading', 'open'].includes(v.phase)) {
-        label = live ? 'Buzz!' : hadGo ? 'Had a go' : locked ? `Wait ${Math.ceil(locked / 1000)}` : '';
+        if (early) {
+          label = 'Too soon!';
+          status = listening ? 'Wait for the buzzers…' : 'Locked for a moment…';
+        } else if (listening) {
+          label = 'icon:speaker';
+          status = 'Listen…';
+        } else label = live ? 'Buzz!' : hadGo ? 'Had a go' : locked ? `Wait ${Math.ceil(locked / 1000)}` : '';
         if (v.phase === 'open' && v.steal && live) status = 'Steal it!';
       } else if (mine) {
         label = v.phase === 'judging' ? 'Hmm…' : String(Math.ceil(left / 1000) || '');
@@ -947,7 +993,19 @@
     btn.classList.toggle('is-play', showPlay);
     btn.setAttribute('aria-label', v.phase === 'ready' ? 'Start' : v.paused ? 'Resume' : v.phase === 'finished' ? 'Results' : 'Pause');
     btn.classList.toggle('pulse', v.phase === 'ready');
-    if (v.phase !== 'ready') $('#host-line').textContent = v.phase === 'reading' ? '' : v.line;
+    if (v.phase !== 'ready') {
+      // Questions are spoken, never written: while one is being asked, show only its topic. The
+      // one exception is a phone with no voice at all (and no AI voice), where text is all there is.
+      const line = $('#host-line');
+      let text = v.line;
+      let full = false;
+      if (v.lineKind === 'question') {
+        full = !useStudio() && !V.hasVoice();
+        text = full && q ? q.q : q && q.topic ? q.topic : '';
+      }
+      if (line.textContent !== text) line.textContent = text;
+      line.classList.toggle('full', full);
+    }
     const bar = $('.timebar span');
     bar.style.transform = `scaleX(${left ? left / app.deadlineTotal : 0})`;
     document.body.classList.toggle('steal', v.phase === 'open' && v.steal);
@@ -980,6 +1038,9 @@
     $('#results-eyebrow').textContent = winner === -1 ? 'Final scores' : 'And the winner is';
     $('#results-title').textContent = winner === -1 ? 'It’s a draw!' : `${s.teams[winner]} win!`;
     $('#results-title').style.setProperty('--win', winner === 0 ? 'var(--berry)' : winner === 1 ? 'var(--teal)' : 'var(--ink)');
+    const trialDone = !!app.game.trial && !app.premium;
+    $('#trial-note').hidden = !trialDone;
+    if (trialDone) $('#trial-text').textContent = `That was your free game with ${app.engine.persona.name}’s AI voice. From now on the phone reads the questions, and the AI quizmaster still writes and judges them. Premium keeps the voices for every game.`;
     $('#final-scores').replaceChildren(
       ...[0, 1].map((t) =>
         el('div', { class: `final t${t}` + (t === winner ? ' winner' : '') }, [
@@ -1068,7 +1129,6 @@
     }
     $('#opt-penalty').addEventListener('change', (e) => update({ penalty: e.target.checked }));
     $('#opt-steals').addEventListener('change', (e) => update({ steals: e.target.checked }));
-    $('#opt-text').addEventListener('change', (e) => update({ showText: e.target.checked }));
     $('#custom-add').addEventListener('click', addCustomTopic);
     $('#custom-input').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -1087,7 +1147,7 @@
     $('#premium-forget').addEventListener('click', () => {
       API.forgetPass();
       app.premium = false;
-      app.settings = D.sanitizeSettings(app.settings, false).settings;
+      app.settings = D.sanitizeSettings(app.settings, false, { trial: trialOpen() }).settings;
       saveSettings();
       $('#dlg-premium').close();
       renderSetup();
@@ -1179,6 +1239,7 @@
 
     // Results
     $('#rematch').addEventListener('click', () => startGame());
+    $('#trial-premium').addEventListener('click', openPremium);
     $('#to-setup').addEventListener('click', () => {
       show('setup');
       renderSetup();
@@ -1208,7 +1269,8 @@
   function init() {
     app.settings = loadSettings();
     app.premium = API.hasPass(); // checked with the server once it answers
-    if (!app.premium) app.settings = D.sanitizeSettings(app.settings, false).settings;
+    app.trialUsed = !!load(TRIAL_KEY, false);
+    if (!app.premium) app.settings = D.sanitizeSettings(app.settings, false, { trial: trialOpen() }).settings;
     paintIcons(document);
     wire();
     show('setup');
