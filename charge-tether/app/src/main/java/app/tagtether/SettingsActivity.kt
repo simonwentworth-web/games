@@ -3,6 +3,7 @@ package app.tagtether
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.Location
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -39,6 +40,7 @@ class SettingsActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var chime: ChimePlayer? = null
     private var sampler: LocationSampler? = null
+    private var checkSampler: LocationSampler? = null
     private var setHomeAfterPermission = false
     private var lastPhase: Phase? = null
 
@@ -67,6 +69,7 @@ class SettingsActivity : AppCompatActivity() {
         b.pinButton.setOnClickListener { SecretDialogs.change(this, Secret.PIN) { refreshChecks() } }
         b.codeButton.setOnClickListener { SecretDialogs.change(this, Secret.SETTINGS_CODE) {} }
         b.chimeButton.setOnClickListener { playTestChime() }
+        b.checkLocationButton.setOnClickListener { checkLocationNow() }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -102,6 +105,9 @@ class SettingsActivity : AppCompatActivity() {
         super.onStop()
         sampler?.cancel()
         sampler = null
+        checkSampler?.cancel()
+        checkSampler = null
+        resetCheckButton()
         handler.removeCallbacksAndMessages(null)
         chime?.release()
         chime = null
@@ -133,6 +139,7 @@ class SettingsActivity : AppCompatActivity() {
         b.armButton.setText(if (isArmed()) R.string.disarm else R.string.arm)
         b.lockdownStatus.setText(if (lockdown) R.string.lockdown_status_on else R.string.lockdown_status_off)
         b.endLockdownButton.isVisible = lockdown
+        b.locationDiag.text = diagnosis(s)
         if ((s.phase == Phase.IDLE) != (lastPhase == Phase.IDLE)) refreshChecks()
         lastPhase = s.phase
     }
@@ -208,6 +215,7 @@ class SettingsActivity : AppCompatActivity() {
             detail = getString(
                 when {
                     locationOk -> R.string.check_location_ok
+                    Permissions.hasOnlyApproximateLocation(this) -> R.string.check_location_not_precise
                     Permissions.hasForegroundLocation(this) -> R.string.check_location_need_always
                     else -> R.string.check_location_detail
                 },
@@ -339,6 +347,117 @@ class SettingsActivity : AppCompatActivity() {
         val finding = sampler != null
         b.checkHome.action.isEnabled = !finding
         if (finding) b.checkHome.action.setText(R.string.home_finding)
+    }
+
+    // ---- Location check --------------------------------------------------------------------
+
+    /** What the tether's home watching is doing right now, in plain words. */
+    private fun diagnosis(s: MonitorSnapshot): String {
+        val d = s.location
+        if (s.phase == Phase.IDLE || d == null) return getString(R.string.diag_off)
+        val lines = mutableListOf<String>()
+        when (d.problem) {
+            LocationProblem.NO_HOME -> return getString(R.string.diag_no_home)
+            LocationProblem.NOT_ALLOWED -> return getString(R.string.diag_not_allowed)
+            LocationProblem.NOT_PRECISE -> return getString(R.string.diag_not_precise)
+            LocationProblem.NOT_ALWAYS -> return getString(R.string.diag_not_always)
+            LocationProblem.SWITCHED_OFF -> return getString(R.string.diag_switched_off)
+            null -> Unit
+        }
+        lines += getString(
+            when (d.mode) {
+                HomeWatcher.Mode.NEAR -> R.string.diag_mode_near
+                HomeWatcher.Mode.CHARGING -> R.string.diag_mode_charging
+                HomeWatcher.Mode.SLOW -> R.string.diag_mode_slow
+                HomeWatcher.Mode.OFF -> R.string.diag_mode_off
+            },
+        )
+        if (d.fixCount == 0 || d.lastFixAgeMs == null) {
+            lines += getString(R.string.diag_no_fixes)
+        } else {
+            lines += getString(R.string.diag_fixes, d.fixCount, age(d.lastFixAgeMs))
+            val distanceM = d.lastDistanceM
+            val accuracyM = d.lastAccuracyM
+            val fix = d.lastFix
+            if (distanceM != null && accuracyM != null && fix != null) {
+                lines += getString(R.string.diag_last_fix, distance(distanceM), accuracy(accuracyM), verdict(fix, accuracyM))
+            }
+        }
+        lines += when {
+            d.away -> getString(R.string.diag_away)
+            d.homeSeenAgoMs != null && d.homeSeenAgoMs <= 3 * 60_000L -> getString(R.string.diag_home_seen, age(d.homeSeenAgoMs))
+            else -> getString(R.string.diag_home_unconfirmed)
+        }
+        if (!d.away && d.outsideStreak > 0) lines += getString(R.string.diag_streak, d.outsideStreak, d.outsideNeeded)
+        lines += getString(if (d.locationService) R.string.diag_service_location else R.string.diag_service_no_location)
+        return lines.joinToString("\n")
+    }
+
+    /** A one-off reading, so you can see what the phone makes of where it is, armed or not. */
+    private fun checkLocationNow() {
+        val home = prefs.home
+        when {
+            home == null -> Toast.makeText(this, R.string.check_now_no_home, Toast.LENGTH_LONG).show()
+            checkSampler != null -> Unit
+            !Permissions.hasForegroundLocation(this) -> requestLocation()
+            else -> {
+                val s = LocationSampler(
+                    this,
+                    onProgress = { loc -> b.checkLocationButton.text = getString(R.string.home_finding_accuracy, loc.accuracy.roundToInt()) },
+                    onDone = { loc ->
+                        checkSampler = null
+                        resetCheckButton()
+                        if (loc == null) {
+                            Toast.makeText(this, R.string.home_failed, Toast.LENGTH_LONG).show()
+                        } else {
+                            showCheckResult(home, loc)
+                        }
+                    },
+                )
+                if (s.start()) {
+                    checkSampler = s
+                    b.checkLocationButton.isEnabled = false
+                    b.checkLocationButton.setText(R.string.home_finding)
+                } else {
+                    Toast.makeText(this, R.string.home_failed, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun showCheckResult(home: Home, loc: Location) {
+        val distanceM = GeoMath.distanceM(home.latitude, home.longitude, loc.latitude, loc.longitude)
+        val accuracyM = loc.accuracy.toDouble()
+        val fix = HomeZone().classify(distanceM, accuracyM)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.check_result_title)
+            .setMessage(getString(R.string.check_result_message, distance(distanceM), accuracy(accuracyM), verdict(fix, accuracyM)))
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
+    private fun resetCheckButton() {
+        if (!::b.isInitialized) return
+        b.checkLocationButton.isEnabled = true
+        b.checkLocationButton.setText(R.string.check_now)
+    }
+
+    private fun verdict(fix: HomeZone.Fix, accuracyM: Double): String = getString(
+        when (fix) {
+            HomeZone.Fix.INSIDE -> R.string.verdict_inside
+            HomeZone.Fix.OUTSIDE -> R.string.verdict_outside
+            HomeZone.Fix.UNSURE -> if (accuracyM > HomeZone().maxAccuracyM) R.string.verdict_vague else R.string.verdict_edge
+        },
+    )
+
+    private fun distance(m: Double): String =
+        if (m < 1_000) getString(R.string.distance_m, m.roundToInt()) else getString(R.string.distance_km, m / 1_000)
+
+    private fun accuracy(m: Double): Int = m.roundToInt() // a missing accuracy (MAX_VALUE) clamps to Int.MAX_VALUE
+
+    private fun age(ms: Long): String {
+        val seconds = (ms / 1_000).coerceAtLeast(0).toInt()
+        return if (seconds < 120) getString(R.string.age_s, seconds) else getString(R.string.age_min, seconds / 60)
     }
 
     // ---- Chime -----------------------------------------------------------------------------

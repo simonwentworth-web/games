@@ -18,6 +18,10 @@ object Permissions {
 
     fun hasForegroundLocation(context: Context): Boolean = granted(context, Manifest.permission.ACCESS_FINE_LOCATION)
 
+    /** Only "approximate" location: kilometres out, too vague to tell 50 m from home. */
+    fun hasOnlyApproximateLocation(context: Context): Boolean =
+        !hasForegroundLocation(context) && granted(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+
     /** "Allow all the time": needed to notice leaving home while the app isn't on screen. */
     fun hasBackgroundLocation(context: Context): Boolean =
         hasForegroundLocation(context) && granted(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)

@@ -1,5 +1,6 @@
 package app.tagtether
 
+import android.app.Notification
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -44,6 +45,13 @@ class TetherService : Service() {
     private var nextChimeAt = 0L
     private var warnedForDeadline: Long? = null
     private var lastDistanceM: Double? = null
+    private var lastAccuracyM: Double? = null
+    private var lastFixAt: Long? = null
+    private var lastFix: HomeZone.Fix? = null
+    private var fixCount = 0
+    private var locationProblem: LocationProblem? = LocationProblem.NO_HOME
+    private var fgsLocation = false
+    private var fgsLocationFailed = false
     private var persistedState: State? = null
     private var persistedAway: Boolean? = null
     private var persistedPinUsed: Boolean? = null
@@ -113,12 +121,7 @@ class TetherService : Service() {
 
     private fun goForeground(): Boolean = try {
         lastNotification = null
-        val n = Notifications.monitor(this, getString(R.string.notif_starting))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceCompat.startForeground(this, Notifications.ID_MONITOR, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(Notifications.ID_MONITOR, n)
-        }
+        startForegroundTyped(Notifications.monitor(this, getString(R.string.notif_starting)))
         true
     } catch (e: RuntimeException) {
         // ForegroundServiceStartNotAllowedException, e.g. a sticky restart from the background.
@@ -126,6 +129,51 @@ class TetherService : Service() {
         Notifications.postInfo(this, getString(R.string.notif_stopped_title), getString(R.string.notif_stopped_text))
         stopSelf()
         false
+    }
+
+    /**
+     * Starts (or updates) the foreground service. When home watching can run, it's also declared a
+     * location service: the documented way to keep getting location updates at the requested rate
+     * in the background, rather than a few times an hour. If Android refuses that, it carries on
+     * without it.
+     */
+    private fun startForegroundTyped(n: Notification) {
+        val wantLocation = !fgsLocationFailed && prefs.home != null &&
+            Permissions.hasBackgroundLocation(this) && homeWatcher.isLocationEnabled()
+        if (wantLocation) {
+            try {
+                ServiceCompat.startForeground(this, Notifications.ID_MONITOR, n, foregroundTypes(withLocation = true))
+                fgsLocation = true
+                return
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Couldn't run as a location service", e)
+                fgsLocationFailed = true
+            }
+        }
+        ServiceCompat.startForeground(this, Notifications.ID_MONITOR, n, foregroundTypes(withLocation = false))
+        fgsLocation = false
+    }
+
+    private fun foregroundTypes(withLocation: Boolean): Int {
+        // 0 is "no type", accepted before Android 14 (which has no special-use type).
+        val location = if (withLocation) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or location
+        } else {
+            location
+        }
+    }
+
+    /** Location became usable after the service started (e.g. "Allow all the time" was just granted). */
+    private fun ensureLocationService() {
+        if (fgsLocation || fgsLocationFailed) return
+        lastNotification = null // publish() puts the real text back straight after
+        try {
+            startForegroundTyped(Notifications.monitor(this, getString(R.string.notif_starting)))
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Couldn't update the foreground service", e)
+            fgsLocationFailed = true
+        }
     }
 
     private fun start() {
@@ -255,16 +303,26 @@ class TetherService : Service() {
      *  - Otherwise AWAY, HOME (seen inside the zone recently) or UNKNOWN (not seen recently).
      */
     private fun updateHomeWatching(pluggedIn: Boolean, now: Long): HomeStatus {
-        if (prefs.home == null) {
+        val problem = when {
+            prefs.home == null -> LocationProblem.NO_HOME
+            Permissions.hasOnlyApproximateLocation(this) -> LocationProblem.NOT_PRECISE
+            !Permissions.hasForegroundLocation(this) -> LocationProblem.NOT_ALLOWED
+            !Permissions.hasBackgroundLocation(this) -> LocationProblem.NOT_ALWAYS
+            !homeWatcher.isLocationEnabled() -> LocationProblem.SWITCHED_OFF
+            else -> null
+        }
+        locationProblem = problem
+        if (problem == LocationProblem.NO_HOME) {
             homeWatcher.stop()
             lastDistanceM = null
             return HomeStatus(Where.HOME, unavailable = false)
         }
-        if (!Permissions.hasBackgroundLocation(this) || !homeWatcher.isLocationEnabled()) {
+        if (problem != null) {
             homeWatcher.stop()
             lastDistanceM = null
             return HomeStatus(Where.UNKNOWN, unavailable = true)
         }
+        ensureLocationService()
         val mode = when {
             pluggedIn && logic.lockdown -> HomeWatcher.Mode.NEAR // confirm home quickly so lockdown can end
             pluggedIn -> HomeWatcher.Mode.CHARGING // still notice leaving home on a charger
@@ -283,12 +341,35 @@ class TetherService : Service() {
 
     private fun onLocation(location: Location) {
         val home = prefs.home ?: return
+        val fixAt = location.elapsedRealtimeNanos / 1_000_000
+        // A cached fix from a while ago says nothing about where the phone is now, and an old
+        // "at home" one would undo the count of fixes outside.
+        if (SystemClock.elapsedRealtime() - fixAt > MAX_FIX_AGE_MS) return
         val distance = GeoMath.distanceM(home.latitude, home.longitude, location.latitude, location.longitude)
-        lastDistanceM = distance
         val accuracy = if (location.hasAccuracy()) location.accuracy.toDouble() else Double.MAX_VALUE
-        zone.onFix(distance, accuracy, atMs = location.elapsedRealtimeNanos / 1_000_000)
+        lastDistanceM = distance
+        lastAccuracyM = accuracy
+        lastFixAt = fixAt
+        lastFix = zone.classify(distance, accuracy)
+        fixCount++
+        zone.onFix(distance, accuracy, atMs = fixAt)
         evaluate()
     }
+
+    private fun locationDiag(now: Long) = LocationDiag(
+        problem = locationProblem,
+        mode = homeWatcher.mode,
+        fixCount = fixCount,
+        lastFixAgeMs = lastFixAt?.let { now - it },
+        lastDistanceM = lastDistanceM,
+        lastAccuracyM = lastAccuracyM,
+        lastFix = lastFix,
+        outsideStreak = zone.outsideStreak,
+        outsideNeeded = zone.outsideFixesNeeded,
+        away = zone.away,
+        homeSeenAgoMs = zone.lastInsideAt?.let { now - it },
+        locationService = fgsLocation,
+    )
 
     // ---- Persistence -----------------------------------------------------------------------
 
@@ -362,6 +443,7 @@ class TetherService : Service() {
                 remainingMs = remaining,
                 distanceFromHomeM = lastDistanceM,
                 locationUnavailable = locationUnavailable,
+                location = locationDiag(now),
             ),
         )
 
@@ -450,6 +532,9 @@ class TetherService : Service() {
 
         /** How recent a fix inside the home zone must be to count as "at home" for ending lockdown. */
         private const val HOME_FIX_MAX_AGE_MS = 3 * 60_000L
+
+        /** Fixes older than this when they arrive are ignored. */
+        private const val MAX_FIX_AGE_MS = 2 * 60_000L
 
         fun arm(context: Context) = startFg(context, ACTION_ARM)
 

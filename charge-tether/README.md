@@ -80,6 +80,20 @@ blocker only listens for "a new app came to the front". It can't read the screen
 Without a home set, lockdown can still start (time running out after the PIN), and plugging in
 anywhere ends it.
 
+## If leaving home isn't noticed
+
+Open **Settings → Location check**. While the tether is on, it shows live:
+- whether location is being watched, and if not, why (permission, precise location, location
+  switched off);
+- how often it's checking, how many fixes have arrived and how long ago;
+- the last fix: distance from home, accuracy, and whether that counts as inside, outside or unsure;
+- whether the phone counts as away;
+- whether it's running as a location service.
+
+**Check location now** takes a single reading, with the tether on or off, and says how that fix
+would count. Leaving home needs 2 fixes in a row that are *outside*: more than 50 m from home even
+at the near edge of the fix's accuracy circle.
+
 ## How it works
 
 ```
@@ -133,10 +147,14 @@ anywhere ends it.
     phone were at home.
   - The gap between "away" and "home" also stops anyone hovering at the edge to collect fresh
     grace periods.
-- **Location checks are rationed.**
-  - Every 30 s, precise: while counting down near home, or on a charger during lockdown.
-  - Every 2 minutes, precise: on a charger, to notice it leaving home (say, on a car charger).
-  - Every 3 minutes, coarser: while locked, or more than 1 km away.
+- **Location checks are rationed.** They're always precise, because fixes vaguer than ±100 m are
+  ignored, and power-saving fixes away from Wi-Fi are often much vaguer than that.
+  - Every 30 s: while counting down near home, or on a charger during lockdown.
+  - Every 2 minutes: on a charger, to notice it leaving home (say, on a car charger).
+  - Every 3 minutes: while locked, or more than 1 km away.
+- **It runs as a location service** when a home is set and location is allowed all the time. This
+  is the documented way for an app to keep getting location updates in the background; otherwise
+  Android may cut them to a few an hour. Cached fixes more than 2 minutes old are ignored.
 - **It survives restarts.** The state, including lockdown, is saved on every change. After a reboot
   or app update the tether re-arms. An interrupted countdown keeps its remaining time; the
   clock-based fallback is capped at 5 minutes, so changing the clock can't buy time. A phone that
@@ -151,7 +169,7 @@ anywhere ends it.
 | `TetherLogic.kt` | The tether and lockdown rules above. Pure Kotlin, unit-tested. |
 | `HomeZone.kt` | Away/home decision from location fixes, plus distance maths. Unit-tested. |
 | `TetherService.kt` | Foreground service: charger, location, countdown, lock, chime, re-locking, lockdown |
-| `HomeWatcher.kt` | Background location updates, and the "set home here" sampler |
+| `HomeWatcher.kt` | Background location updates, and the sampler for "set home here" and "check location now" |
 | `LockdownState.kt` | Whether lockdown is on, saved and shared with the app blocker |
 | `AppBlockerService.kt` | The Accessibility service that covers locked apps |
 | `AppBlockActivity.kt` | "App is locked" screen with the code pad |

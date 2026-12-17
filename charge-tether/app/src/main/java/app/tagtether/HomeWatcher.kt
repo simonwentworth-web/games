@@ -18,11 +18,13 @@ private fun LocationManager.bestProviders(): List<String> =
     }
 
 /**
- * Background location updates for the home zone, at three rates:
- *  - NEAR (precise, every 30 s): counting down near home, or on a charger during lockdown, so
- *    leaving or arriving is noticed quickly.
- *  - CHARGING (precise, every 2 minutes): on a charger, to notice it leaving home on one (a car).
- *  - SLOW (coarser, every 3 minutes): locked or well away, to save battery.
+ * Background location updates for the home zone, at three rates, all precise:
+ *  - NEAR (every 30 s): counting down near home, or on a charger during lockdown, so leaving or
+ *    arriving is noticed quickly.
+ *  - CHARGING (every 2 minutes): on a charger, to notice it leaving home on one (a car).
+ *  - SLOW (every 3 minutes): locked or well away, to save battery.
+ * All precise, because the home zone ignores fixes vaguer than 100 m, and power-saving fixes away
+ * from Wi-Fi are often far vaguer than that.
  * Mock locations are ignored.
  */
 class HomeWatcher(context: Context, private val onLocation: (Location) -> Unit) {
@@ -51,7 +53,7 @@ class HomeWatcher(context: Context, private val onLocation: (Location) -> Unit) 
                 .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
                 .setMinUpdateIntervalMillis(NEAR_INTERVAL_MS)
             else -> LocationRequest.Builder(SLOW_INTERVAL_MS)
-                .setQuality(LocationRequest.QUALITY_BALANCED_POWER_ACCURACY)
+                .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
                 .setMinUpdateIntervalMillis(SLOW_INTERVAL_MS / 2)
         }.build()
         try {

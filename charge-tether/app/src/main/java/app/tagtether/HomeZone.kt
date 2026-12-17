@@ -29,8 +29,14 @@ class HomeZone(
 
     var away: Boolean = away
         private set
-    private var outsideStreak = 0
-    private var lastInsideAt: Long? = null
+
+    /** Fixes in a row that were confidently outside. */
+    var outsideStreak = 0
+        private set
+
+    /** When the last fix inside the zone was taken (monotonic clock), if there has been one. */
+    var lastInsideAt: Long? = null
+        private set
 
     fun classify(distanceM: Double, accuracyM: Double): Fix = when {
         accuracyM > maxAccuracyM -> Fix.UNSURE

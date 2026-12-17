@@ -94,6 +94,40 @@
     <string name="check_home_detail">Optional: stand at home and tap Set here. Without it, lockdown starts only when time runs out after the PIN, and ends on any charger.</string>
     <string name="location_always_hint">On the next screen, choose \"Allow all the time\".</string>
 
+    <string name="check_location_not_precise">Precise location is off: turn it on, as approximate location can\'t tell 50 m from home</string>
+
+    <!-- Location check -->
+    <string name="diag_section">Location check</string>
+    <string name="diag_off">The tether is off, so location isn\'t being watched. \"Check location now\" still works.</string>
+    <string name="diag_no_home">No home is set, so location isn\'t used.</string>
+    <string name="diag_not_allowed">Not watching: location permission isn\'t granted.</string>
+    <string name="diag_not_precise">Not watching: only approximate location is allowed. Turn on \"Use precise location\" in the app\'s location permission.</string>
+    <string name="diag_not_always">Not watching: location is only allowed while the app is open. Choose \"Allow all the time\".</string>
+    <string name="diag_switched_off">Not watching: location is switched off on the phone.</string>
+    <string name="diag_mode_near">Checking every 30 s.</string>
+    <string name="diag_mode_charging">Checking every 2 minutes (on a charger).</string>
+    <string name="diag_mode_slow">Checking every 3 minutes.</string>
+    <string name="diag_mode_off">Not checking right now.</string>
+    <string name="diag_no_fixes">No location fixes received yet.</string>
+    <string name="diag_fixes">Fixes received: %1$d, the last %2$s ago.</string>
+    <string name="diag_last_fix">Last fix: %1$s from home, ±%2$d m, so %3$s.</string>
+    <string name="diag_streak" tools:ignore="PluralsCandidate">%1$d of %2$d fixes in a row outside needed to count as away.</string>
+    <string name="diag_away">Counted as away from home.</string>
+    <string name="diag_home_seen">Counted as home, last seen there %1$s ago.</string>
+    <string name="diag_home_unconfirmed">Not counted as away, but not seen at home recently either.</string>
+    <string name="diag_service_location">Running as a location service: yes.</string>
+    <string name="diag_service_no_location">Running as a location service: no (Android refused it), so updates may be slowed down.</string>
+    <string name="verdict_inside">inside home</string>
+    <string name="verdict_outside">outside home</string>
+    <string name="verdict_vague">too vague to use (more than ±100 m)</string>
+    <string name="verdict_edge">too close to the edge to be sure</string>
+    <string name="age_s">%1$d s</string>
+    <string name="age_min">%1$d min</string>
+    <string name="check_now">Check location now</string>
+    <string name="check_now_no_home">Set home first.</string>
+    <string name="check_result_title">Location check</string>
+    <string name="check_result_message">%1$s from home (±%2$d m).\n\nThis fix counts as %3$s.\n\nThe tether counts the phone as away after 2 fixes in a row that are outside. Outside means more than 50 m from home even at the near edge of the fix\'s accuracy circle.</string>
+
     <string name="blocker_dialog_title">Turn on the app blocker</string>
     <string name="blocker_dialog_message">In Accessibility settings, turn on \"Charge Tether app blocker\". It may be under \"Downloaded apps\" or \"Installed apps\".\n\nIf Android says it\'s a restricted setting, open App info first, tap ⋮ in the top corner, choose \"Allow restricted settings\", and try again.\n\nThe blocker only notices which app is opened. It doesn\'t read the screen or what you type.</string>
     <string name="blocker_open_accessibility">Accessibility</string>
